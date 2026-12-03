@@ -1,0 +1,90 @@
+import csv
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+import requests
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).parent))
+
+import fakes  # noqa: E402
+import gap_finder as gf  # noqa: E402
+
+
+# ------------------------------------------------------------------ unit tests
+
+@pytest.mark.parametrize("s,expected", [
+    ("PT15M", 900), ("PT1H2M3S", 3723), ("P1DT1S", 86401), ("PT45S", 45), ("", 0), ("garbage", 0),
+])
+def test_iso_duration(s, expected):
+    assert gf.iso_duration_seconds(s) == expected
+
+
+def test_tokens_fold_turkish_and_accents():
+    assert gf.tokens("İmar Bankası skandalı") == ["imar", "bankasi", "skandali"]
+    assert gf.tokens("Crac Cirio, l'azienda") == ["crac", "cirio", "azienda"]
+
+
+def test_relevance():
+    q = gf.tokens("Knight Capital Group")
+    assert gf.relevance(q, "How Knight Capital lost $440M in 45 minutes") == pytest.approx(2 / 3)
+    assert gf.relevance(q, "Cooking pasta") == 0
+
+
+def test_clean_query():
+    assert gf.clean_query("Cirio (company)") == "Cirio"
+
+
+# ------------------------------------------------------------------ end-to-end with fake APIs
+
+@pytest.fixture
+def workdir(tmp_path, monkeypatch):
+    shutil.copy(ROOT / "config.toml", tmp_path / "config.toml")
+    monkeypatch.setattr(requests.Session, "get", fakes.fake_get)
+    monkeypatch.setenv("YOUTUBE_API_KEY", "fake")
+    fakes.SEARCH_CALLS = 0
+    return tmp_path
+
+
+def run(workdir, monkeypatch, *extra):
+    out = workdir / "results.csv"
+    monkeypatch.setattr(sys, "argv", ["gap_finder.py", "--config", str(workdir / "config.toml"),
+                                      "scan", "--out", str(out), *extra])
+    gf.main()
+    with open(out, encoding="utf-8-sig") as f:
+        return list(csv.DictReader(f, delimiter=";"))
+
+
+def test_scan_end_to_end(workdir, monkeypatch):
+    rows = run(workdir, monkeypatch)
+    by_topic = {r["en_title"] or r["source_title"]: r for r in rows}
+
+    # redirect Y2K -> Year 2000 problem, and tr/en duplicates merged into one row
+    assert "Year 2000 problem" in by_topic
+    assert len([r for r in rows if r["en_title"] == "Turkcell"]) == 1
+
+    # a topic with a strong existing video scores below one with no competition
+    assert float(by_topic["Year 2000 problem"]["score"]) < float(by_topic["Heartbleed"]["score"])
+    assert by_topic["Year 2000 problem"]["yt_long"] == "1"
+    assert by_topic["Year 2000 problem"]["yt_top_url"].startswith("https://youtu.be/")
+
+    # rows are sorted by score
+    scores = [float(r["score"]) for r in rows]
+    assert scores == sorted(scores, reverse=True)
+
+
+def test_second_run_uses_cache(workdir, monkeypatch):
+    run(workdir, monkeypatch)
+    first = fakes.SEARCH_CALLS
+    assert first > 0
+    run(workdir, monkeypatch)
+    assert fakes.SEARCH_CALLS == first  # no new YouTube searches, no quota spent
+
+
+def test_no_youtube_mode(workdir, monkeypatch):
+    rows = run(workdir, monkeypatch, "--no-youtube")
+    assert fakes.SEARCH_CALLS == 0
+    assert all(r["yt_checked"] == "False" for r in rows)

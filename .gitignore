@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+gapfinder_cache.sqlite
+results*.csv
+.venv/
+.env

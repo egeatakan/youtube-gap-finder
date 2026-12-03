@@ -1,0 +1,114 @@
+# YouTube Gap Finder
+
+[![tests](../../actions/workflows/tests.yml/badge.svg)](../../actions/workflows/tests.yml)
+
+**Find documentary topics people are curious about but YouTube hasn't covered well.**
+
+🇹🇷 [Türkçe README](README.tr.md)
+
+Picking a topic is the hardest part of starting a documentary channel. Most "untouched" topics are untouched because nobody cares, and most popular topics already have a 10M-view video. This tool looks for the space in between: **high demand, weak supply**.
+
+| Signal | Source |
+|---|---|
+| **Demand** | Wikipedia pageviews over the last 12 months (Wikimedia Pageviews API) |
+| **Supply** | Relevant English long-form videos (8+ min) on YouTube and their total views (YouTube Data API v3) |
+| **Untold-story bonus** | Topics that exist on Turkish / Italian / any-language Wikipedia but have **no or only a stub English article**, i.e. stories the English-speaking internet hasn't told yet |
+| **Staleness bonus** | The newest competing long video is 5+ years old |
+
+```
+score = log10(demand) + bonuses − 0.5 × log10(views of competing long videos)
+```
+
+## How it works
+
+```
+seeds (categories, list pages, keyword searches, manual topics)
+   │
+   ▼
+Wikipedia API ── resolve redirects, drop disambiguation pages, find English counterparts,
+   │             merge duplicates across languages
+   ▼
+Pageviews API ── yearly demand (source language + English)
+   │
+   ▼
+YouTube API ──── search each topic, keep relevant videos (keyword overlap),
+   │             measure long-form competition. Highest-demand topics go first.
+   ▼
+results.csv + top 25 in terminal
+```
+
+Everything is cached in SQLite, and YouTube quota use is tracked per Pacific-time day. You can re-run it daily: each run continues where the last one stopped and never pays twice for the same topic.
+
+## Quick start
+
+Requires Python 3.11+.
+
+```bash
+pip install -r requirements.txt
+
+# demand-only scan, no API key needed
+python gap_finder.py scan --no-youtube
+
+# full scan
+export YOUTUBE_API_KEY="AIza..."        # Windows: $env:YOUTUBE_API_KEY="AIza..."
+python gap_finder.py scan
+
+# find category names in other languages
+python gap_finder.py categories --wiki tr --search iflas
+```
+
+Get a free API key: Google Cloud Console → new project → enable **YouTube Data API v3** → Credentials → API key.
+
+Put your e-mail in `user_agent` in `config.toml`, as Wikimedia's API policy requires.
+
+## Configuration
+
+`config.toml` holds the seeds and scoring weights. The default seeds cover two areas:
+
+- **Software failures**: `Category:Computer errors`, `List of software bugs`, …
+- **Corporate collapses & scandals in Turkey and Italy**: keyword searches on tr/it Wikipedia plus English categories
+
+Add your own area with a `[[seeds]]` block:
+
+```toml
+[[seeds]]
+type = "category"        # category | list_page | search | topics
+wiki = "en"
+title = "Category:Bridge disasters"
+depth = 1
+tag = "engineering"
+```
+
+## Output
+
+| column | meaning |
+|---|---|
+| `score` | opportunity score. ~4+ is promising, below 2 is probably saturated |
+| `demand` | yearly Wikipedia pageviews (source language + English) |
+| `en_title` empty | no English Wikipedia article, likely an untold story |
+| `yt_long`, `yt_long_views_sum` | how many relevant long videos exist and how strong they are |
+| `yt_top_url` | the strongest competitor. Watch it: if it's weak, there's still room |
+| `yt_newest_long_year` | when the topic was last covered |
+
+## Quota
+
+The default YouTube quota is 10,000 units/day. One topic costs ~101 units (search + video details), so **~88 topics per day**. `daily_unit_budget` keeps a safety margin.
+
+## Tests
+
+```bash
+pip install pytest
+pytest
+```
+
+The tests run fully offline against fake Wikipedia/YouTube responses.
+
+## Limitations
+
+- The score is a filter, not a decision. Watch the top competitors yourself before committing.
+- Topics without an English title are searched on YouTube by their original title, which can under-count competition. Double-check with a few English searches.
+- `list_page` seeds are noisy because they take every link on the page. High competition usually pushes the noise down.
+
+## License
+
+MIT

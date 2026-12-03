@@ -1,0 +1,72 @@
+# YouTube Gap Finder: belgesel konu boşluğu bulucu
+
+🇬🇧 [English README](README.md)
+
+İnsanların merak ettiği ama YouTube'da iyi uzun videosu olmayan konuları bulur.
+
+- **Talep:** Wikipedia sayfa görüntülenmeleri (son 12 ay, ücretsiz API)
+- **Arz:** YouTube'daki ilgili İngilizce uzun videolar (8 dk+) ve izlenmeleri
+- **Bonus:** İngilizce Wikipedia'da makalesi olmayan ya da çok kısa olan konular. Bunlar Türkçe/İtalyanca kaynakta kalmış, global izleyiciye anlatılmamış hikâyeler.
+
+## Kurulum
+
+Python 3.11 veya üstü gerekir.
+
+```
+pip install -r requirements.txt
+```
+
+`config.toml` içindeki `user_agent` satırına e-postanı yaz (Wikimedia bunu istiyor).
+
+### YouTube API anahtarı (ücretsiz)
+
+1. https://console.cloud.google.com → yeni proje aç
+2. "APIs & Services → Library" → **YouTube Data API v3** → Enable
+3. "Credentials → Create credentials → API key"
+4. Anahtarı ortam değişkeni olarak ver:
+   - Windows PowerShell: `$env:YOUTUBE_API_KEY="AIza..."`
+   - Kalıcı yapmak için: `setx YOUTUBE_API_KEY "AIza..."` (yeni terminal aç)
+
+## Kullanım
+
+```
+# 1) Önce API anahtarı olmadan sadece talebe bak (hızlı test)
+python gap_finder.py scan --no-youtube
+
+# 2) Tam tarama
+python gap_finder.py scan
+
+# Kategori adı bulmak için (Türkçe/İtalyanca kategori adları farklıdır)
+python gap_finder.py categories --wiki tr --search iflas
+python gap_finder.py categories --wiki it --search scandali
+python gap_finder.py categories --wiki en --search "software failures"
+```
+
+Sonuç `results.csv` dosyasına yazılır, en iyi 25 konu da terminalde listelenir.
+
+## Kota ve önbellek
+
+- YouTube günlük kotası 10.000 birim. Her konu ~101 birim tutuyor, yani **günde ~88 konu** kontrol edilebilir.
+- Her şey `gapfinder_cache.sqlite` dosyasında önbelleğe alınıyor. Script'i her gün tekrar çalıştırırsan kaldığı yerden devam eder ve daha önce kontrol ettiği konular için kota harcamaz.
+- Konular talep sırasıyla kontrol ediliyor. 300 adaylık bir liste 3–4 günde tamamen taranır.
+
+## Sonuçları okuma
+
+| sütun | anlamı |
+|---|---|
+| `score` | Fırsat skoru, yüksek = iyi. ~4+ çok umut verici, 2'nin altı muhtemelen doymuş |
+| `demand` | Yıllık Wikipedia görüntülenmesi (kaynak dil + İngilizce) |
+| `en_title` boş | İngilizce Wikipedia'da makale yok, büyük olasılıkla anlatılmamış hikâye |
+| `yt_long` | İlgili uzun video sayısı (ilk 25 sonuç içinde) |
+| `yt_long_views_sum` | Bu videoların toplam izlenmesi, yani rakiplerin ne kadar güçlü olduğu |
+| `yt_top_url` | En güçlü rakip video. Bir izle: kalitesi düşükse fırsat hâlâ var |
+| `yt_newest_long_year` | En yeni rakip uzun video. Eskiyse güncel bir anlatıma yer var |
+
+Skor formülü: `log10(talep) + bonuslar − 0.5 × log10(rakip izlenmeleri)`. Ağırlıkları `config.toml` içindeki `[scoring]` bölümünden değiştirebilirsin.
+
+## Dikkat
+
+- Skor bir filtre, karar değil. İlk 20–30 konunun rakip videolarına kendin göz at.
+- `list_page` tohumları gürültülüdür (listedeki her linki alır, örneğin "NASA"). Ama asıl rakiplerin çok izlenmesi bunları zaten aşağı iter.
+- Türkçe veya İtalyanca bir konunun İngilizce başlığı yoksa YouTube'da orijinal başlığıyla aranır. Bu konuların `yt_long` değeri 0 çıkabilir. Sonucu kendin de İngilizce birkaç farklı aramayla kontrol et.
+- Yeni konu alanı eklemek için `config.toml` dosyasına yeni bir `[[seeds]]` bloğu ekle.

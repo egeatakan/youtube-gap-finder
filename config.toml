@@ -1,0 +1,121 @@
+# gap_finder.py configuration
+
+[general]
+# Wikimedia asks for a User-Agent with contact info. Put your e-mail here.
+user_agent = "YouTubeGapFinder/0.1 (contact: your-email@example.com)"
+months = 12                  # demand window: pageviews over the last N months
+min_pageviews = 10000        # below this nobody is curious
+max_pageviews = 3000000      # above this: huge generic topics like "United States"
+csv_delimiter = ";"          # ";" opens correctly in European Excel; Google Sheets reads both
+exclude_title_patterns = [
+  "^List of", "^Lists of", "^Liste", "^Lista", "^Elenco", "^Timeline", "^\\d{4}$",
+]
+
+[youtube]
+# api_key = ""               # prefer the YOUTUBE_API_KEY environment variable
+daily_unit_budget = 9000     # default daily quota is 10,000; one topic costs ~101 -> ~88 topics/day
+max_searches_per_run = 80
+results_per_search = 25
+long_video_min_minutes = 8   # 8+ min = long-form, eligible for mid-roll ads
+min_relevance = 0.6          # share of topic keywords that must appear in a video's title/description
+stale_after_years = 5        # bonus if the newest competing long video is older than this
+
+[scoring]
+# score = log10(demand) + bonuses - supply_weight * log10(total views of relevant long videos)
+supply_weight = 0.5
+bonus_no_english_article = 0.75     # no English Wikipedia article at all
+bonus_short_english_article = 0.25  # English article exists but is very short
+short_english_article_bytes = 8000
+bonus_stale = 0.5
+
+# ---------------------------------------------------------------- seeds
+# type: category | list_page | search | topics
+# Category names differ per language. If unsure, look them up first:
+#   python gap_finder.py categories --wiki tr --search iflas
+
+# --- Software failures ------------------------------------------------
+[[seeds]]
+type = "category"
+wiki = "en"
+title = "Category:Computer errors"
+depth = 1
+tag = "software"
+
+[[seeds]]
+type = "list_page"
+wiki = "en"
+title = "List of software bugs"
+tag = "software"
+
+[[seeds]]
+type = "category"
+wiki = "en"
+title = "Category:Software bugs"
+depth = 1
+tag = "software"
+
+# --- Corporate scandals (global baseline) -------------------------------
+[[seeds]]
+type = "category"
+wiki = "en"
+title = "Category:Accounting scandals"
+depth = 1
+tag = "business"
+
+# --- Turkey -------------------------------------------------------------
+[[seeds]]
+type = "category"
+wiki = "en"
+title = "Category:Defunct companies of Turkey"
+depth = 1
+tag = "turkiye"
+
+[[seeds]]
+type = "search"
+wiki = "tr"
+query = "iflas"              # bankruptcy
+limit = 150
+tag = "turkiye"
+
+[[seeds]]
+type = "search"
+wiki = "tr"
+query = "skandalı"           # scandal
+limit = 100
+tag = "turkiye"
+
+[[seeds]]
+type = "search"
+wiki = "tr"
+query = "yolsuzluk davası"   # corruption case
+limit = 100
+tag = "turkiye"
+
+# --- Italy --------------------------------------------------------------
+[[seeds]]
+type = "category"
+wiki = "en"
+title = "Category:Defunct companies of Italy"
+depth = 1
+tag = "italia"
+
+[[seeds]]
+type = "search"
+wiki = "it"
+query = "fallimento"         # bankruptcy
+limit = 150
+tag = "italia"
+
+[[seeds]]
+type = "search"
+wiki = "it"
+query = "scandalo"           # scandal
+limit = 100
+tag = "italia"
+
+# --- Your own topics ------------------------------------------------------
+# [[seeds]]
+# type = "topics"
+# wiki = "en"
+# titles = ["Knight Capital Group", "Therac-25"]
+# tag = "manual"

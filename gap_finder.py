@@ -1,0 +1,606 @@
+#!/usr/bin/env python3
+"""
+gap_finder.py - finds documentary topics with high demand and low YouTube supply.
+
+  Demand : Wikipedia pageviews over the last N months (Wikimedia Pageviews API)
+  Supply : relevant long-form English videos on YouTube (YouTube Data API v3)
+
+Commands
+  python gap_finder.py categories --wiki tr --search skandal
+      -> lists Wikipedia categories matching a keyword (to find seed names)
+  python gap_finder.py scan
+      -> full scan using config.toml (needs YOUTUBE_API_KEY env var)
+  python gap_finder.py scan --no-youtube
+      -> demand-only scan, no API key needed
+
+Everything is cached in gapfinder_cache.sqlite next to the config, so re-running
+is cheap and YouTube quota is only spent on topics not checked before.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import datetime as dt
+import hashlib
+import json
+import math
+import os
+import re
+import sqlite3
+import sys
+import threading
+import time
+import tomllib
+import unicodedata
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from urllib.parse import quote
+from zoneinfo import ZoneInfo
+
+import requests
+
+WIKI_API = "https://{wiki}.wikipedia.org/w/api.php"
+PAGEVIEWS_API = ("https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article/"
+                 "{wiki}.wikipedia/all-access/user/{title}/monthly/{start}/{end}")
+YT_SEARCH = "https://www.googleapis.com/youtube/v3/search"
+YT_VIDEOS = "https://www.googleapis.com/youtube/v3/videos"
+
+DAY = 86400
+WIKI_TTL = 7 * DAY
+YT_TTL = 30 * DAY
+YT_SEARCH_COST = 100
+YT_VIDEOS_COST = 1
+
+STOPWORDS = {
+    "the", "and", "for", "with", "from", "into", "that", "this", "how", "why", "what",
+    "ile", "bir", "olan", "icin", "della", "delle", "degli", "dei", "per", "con", "nel", "una",
+}
+
+
+def log(msg: str) -> None:
+    print(msg, file=sys.stderr, flush=True)
+
+
+# --------------------------------------------------------------------------- cache + http
+
+class Cache:
+    def __init__(self, path: Path):
+        self.db = sqlite3.connect(path, check_same_thread=False)
+        self.lock = threading.Lock()
+        with self.lock:
+            self.db.execute("CREATE TABLE IF NOT EXISTS http (k TEXT PRIMARY KEY, ts REAL, body TEXT)")
+            self.db.execute("CREATE TABLE IF NOT EXISTS quota (day TEXT PRIMARY KEY, units INTEGER)")
+            self.db.commit()
+
+    def get(self, key: str, ttl: float):
+        with self.lock:
+            row = self.db.execute("SELECT ts, body FROM http WHERE k=?", (key,)).fetchone()
+        if row and time.time() - row[0] < ttl:
+            return True, json.loads(row[1])
+        return False, None
+
+    def put(self, key: str, value) -> None:
+        with self.lock:
+            self.db.execute("INSERT OR REPLACE INTO http VALUES (?,?,?)",
+                            (key, time.time(), json.dumps(value)))
+            self.db.commit()
+
+    @staticmethod
+    def _quota_day() -> str:
+        # YouTube quota resets at midnight Pacific time
+        return dt.datetime.now(ZoneInfo("America/Los_Angeles")).strftime("%Y-%m-%d")
+
+    def units_today(self) -> int:
+        with self.lock:
+            row = self.db.execute("SELECT units FROM quota WHERE day=?", (self._quota_day(),)).fetchone()
+        return row[0] if row else 0
+
+    def add_units(self, n: int) -> None:
+        day = self._quota_day()
+        with self.lock:
+            self.db.execute("INSERT INTO quota VALUES (?, ?) ON CONFLICT(day) DO UPDATE SET units = units + ?",
+                            (day, n, n))
+            self.db.commit()
+
+
+class QuotaExceeded(Exception):
+    pass
+
+
+class BudgetReached(Exception):
+    pass
+
+
+class Http:
+    def __init__(self, cache: Cache, user_agent: str):
+        self.cache = cache
+        self.user_agent = user_agent
+        self._local = threading.local()
+
+    def _session(self) -> requests.Session:
+        s = getattr(self._local, "s", None)
+        if s is None:
+            s = requests.Session()
+            s.headers["User-Agent"] = self.user_agent
+            self._local.s = s
+        return s
+
+    @staticmethod
+    def key(url: str, params: dict | None) -> str:
+        p = {k: v for k, v in (params or {}).items() if k != "key"}  # never key the cache on the API key
+        return hashlib.sha1((url + "?" + json.dumps(p, sort_keys=True)).encode()).hexdigest()
+
+    def is_cached(self, url: str, params: dict | None, ttl: float) -> bool:
+        return self.cache.get(self.key(url, params), ttl)[0]
+
+    def get_json(self, url: str, params: dict | None = None, ttl: float = WIKI_TTL):
+        """Returns (data, from_cache). 404 -> (None, ...)."""
+        k = self.key(url, params)
+        hit, value = self.cache.get(k, ttl)
+        if hit:
+            return value, True
+        delay = 2.0
+        for attempt in range(5):
+            r = self._session().get(url, params=params, timeout=30)
+            if r.status_code == 404:
+                self.cache.put(k, None)
+                return None, False
+            if r.status_code == 403 and "googleapis" in url:
+                reasons = [e.get("reason") for e in r.json().get("error", {}).get("errors", [])]
+                if "quotaExceeded" in reasons or "dailyLimitExceeded" in reasons:
+                    raise QuotaExceeded("YouTube daily quota exceeded")
+                raise RuntimeError(f"YouTube API 403: {r.text[:300]}")
+            if r.status_code in (429, 500, 502, 503, 504):
+                time.sleep(delay)
+                delay *= 2
+                continue
+            r.raise_for_status()
+            data = r.json()
+            self.cache.put(k, data)
+            return data, False
+        raise RuntimeError(f"Gave up after retries: {url}")
+
+
+# --------------------------------------------------------------------------- text helpers
+
+def norm(s: str) -> str:
+    s = unicodedata.normalize("NFKD", s.casefold())
+    s = "".join(c for c in s if not unicodedata.combining(c))
+    return s.replace("ı", "i")
+
+
+def tokens(s: str) -> list[str]:
+    return [t for t in re.findall(r"\w+", norm(s))
+            if (len(t) >= 3 or t.isdigit()) and t not in STOPWORDS]
+
+
+def clean_query(title: str) -> str:
+    return re.sub(r"\s*\([^)]*\)\s*", " ", title).strip()
+
+
+def relevance(query_tokens: list[str], text: str) -> float:
+    if not query_tokens:
+        return 0.0
+    have = set(tokens(text))
+    return sum(t in have for t in query_tokens) / len(query_tokens)
+
+
+_DUR = re.compile(r"P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?")
+
+
+def iso_duration_seconds(s: str) -> int:
+    m = _DUR.fullmatch(s or "")
+    if not m:
+        return 0
+    d, h, mi, se = (int(x) if x else 0 for x in m.groups())
+    return ((d * 24 + h) * 60 + mi) * 60 + se
+
+
+def chunks(seq, n):
+    for i in range(0, len(seq), n):
+        yield seq[i:i + n]
+
+
+# --------------------------------------------------------------------------- wikipedia
+
+def wiki_query(http: Http, wiki: str, **params):
+    base = {"action": "query", "format": "json", "formatversion": "2", **params}
+    cont: dict = {}
+    while True:
+        data, _ = http.get_json(WIKI_API.format(wiki=wiki), {**base, **cont})
+        data = data or {}
+        yield data
+        if "continue" in data:
+            cont = data["continue"]
+        else:
+            break
+
+
+def category_members(http: Http, wiki: str, title: str, depth: int) -> list[str]:
+    if ":" not in title:
+        title = "Category:" + title
+    seen: set[str] = set()
+    pages: list[str] = []
+    frontier = [(title, 0)]
+    while frontier:
+        cat, d = frontier.pop()
+        if cat in seen:
+            continue
+        seen.add(cat)
+        for data in wiki_query(http, wiki, list="categorymembers", cmtitle=cat,
+                               cmtype="page|subcat", cmlimit="500"):
+            for m in data.get("query", {}).get("categorymembers", []):
+                if m["ns"] == 14 and d < depth:
+                    frontier.append((m["title"], d + 1))
+                elif m["ns"] == 0:
+                    pages.append(m["title"])
+    return pages
+
+
+def list_page_links(http: Http, wiki: str, title: str) -> list[str]:
+    out = []
+    for data in wiki_query(http, wiki, prop="links", titles=title, plnamespace="0",
+                           pllimit="max", redirects="1"):
+        for p in data.get("query", {}).get("pages", []):
+            out += [l["title"] for l in p.get("links", [])]
+    return out
+
+
+def search_pages(http: Http, wiki: str, query: str, limit: int) -> list[str]:
+    out: list[str] = []
+    offset = 0
+    while len(out) < limit:
+        n = min(50, limit - len(out))
+        data, _ = http.get_json(WIKI_API.format(wiki=wiki), {
+            "action": "query", "format": "json", "formatversion": "2", "list": "search",
+            "srsearch": query, "srnamespace": "0", "srlimit": str(n), "sroffset": str(offset)})
+        hits = (data or {}).get("query", {}).get("search", [])
+        out += [h["title"] for h in hits]
+        if len(hits) < n or "continue" not in (data or {}):
+            break
+        offset += n
+    return out
+
+
+def page_info(http: Http, wiki: str, titles: list[str]) -> dict[str, dict]:
+    """input title -> {title, missing, length, disambig, en_title}"""
+    result: dict[str, dict] = {}
+    for chunk in chunks(titles, 50):
+        params = {"prop": "info|pageprops", "ppprop": "disambiguation",
+                  "titles": "|".join(chunk), "redirects": "1"}
+        if wiki != "en":
+            params["prop"] += "|langlinks"
+            params.update(lllang="en", lllimit="max")
+        normalized: dict[str, str] = {}
+        redirects: dict[str, str] = {}
+        pages: dict[str, dict] = {}
+        for data in wiki_query(http, wiki, **params):
+            q = data.get("query", {})
+            normalized.update({n["from"]: n["to"] for n in q.get("normalized", [])})
+            redirects.update({r["from"]: r["to"] for r in q.get("redirects", [])})
+            for p in q.get("pages", []):
+                rec = pages.setdefault(p["title"], {"title": p["title"], "en_title": None})
+                rec["missing"] = bool(p.get("missing") or p.get("invalid"))
+                if "length" in p:
+                    rec["length"] = p["length"]
+                rec["disambig"] = "disambiguation" in p.get("pageprops", {}) or rec.get("disambig", False)
+                for ll in p.get("langlinks", []):
+                    if ll.get("lang") == "en":
+                        rec["en_title"] = ll.get("title")
+        for t in chunk:
+            n = normalized.get(t, t)
+            final = redirects.get(n, n)
+            rec = pages.get(final, {"title": final, "missing": True})
+            if wiki == "en" and not rec.get("missing"):
+                rec["en_title"] = rec["title"]
+            result[t] = rec
+    return result
+
+
+def month_range(months: int) -> tuple[str, str]:
+    first_this = dt.date.today().replace(day=1)
+    end = first_this - dt.timedelta(days=1)
+    y, m = first_this.year, first_this.month - months
+    while m <= 0:
+        m += 12
+        y -= 1
+    return dt.date(y, m, 1).strftime("%Y%m%d00"), end.strftime("%Y%m%d00")
+
+
+def pageviews(http: Http, wiki: str, title: str, start: str, end: str) -> int:
+    url = PAGEVIEWS_API.format(wiki=wiki, title=quote(title.replace(" ", "_"), safe=""),
+                               start=start, end=end)
+    data, _ = http.get_json(url, ttl=WIKI_TTL)
+    if not data:
+        return 0
+    return sum(int(i.get("views", 0)) for i in data.get("items", []))
+
+
+# --------------------------------------------------------------------------- youtube
+
+def youtube_supply(http: Http, cache: Cache, cfg: dict, query: str, api_key: str) -> tuple[dict, bool]:
+    """Returns (supply metrics, spent_new_quota)."""
+    yt = cfg["youtube"]
+    params = {"part": "snippet", "q": query, "type": "video",
+              "maxResults": str(yt.get("results_per_search", 25)),
+              "relevanceLanguage": "en", "key": api_key}
+    cached = http.is_cached(YT_SEARCH, params, YT_TTL)
+    if not cached and cache.units_today() + YT_SEARCH_COST + YT_VIDEOS_COST > yt.get("daily_unit_budget", 9000):
+        raise BudgetReached()
+    data, from_cache = http.get_json(YT_SEARCH, params, ttl=YT_TTL)
+    if not from_cache:
+        cache.add_units(YT_SEARCH_COST)
+    ids = [it["id"]["videoId"] for it in (data or {}).get("items", []) if it.get("id", {}).get("videoId")]
+
+    videos = []
+    if ids:
+        vparams = {"part": "snippet,statistics,contentDetails", "id": ",".join(ids), "key": api_key}
+        vdata, vcached = http.get_json(YT_VIDEOS, vparams, ttl=YT_TTL)
+        if not vcached:
+            cache.add_units(YT_VIDEOS_COST)
+        videos = (vdata or {}).get("items", [])
+
+    qtok = tokens(query)
+    min_rel = yt.get("min_relevance", 0.6)
+    long_min = yt.get("long_video_min_minutes", 8) * 60
+    relevant, long_rel = [], []
+    for v in videos:
+        sn = v.get("snippet", {})
+        text = sn.get("title", "") + " " + sn.get("description", "")[:500]
+        if relevance(qtok, text) < min_rel:
+            continue
+        item = {
+            "title": sn.get("title", ""),
+            "id": v.get("id"),
+            "views": int(v.get("statistics", {}).get("viewCount", 0) or 0),
+            "seconds": iso_duration_seconds(v.get("contentDetails", {}).get("duration", "")),
+            "year": int((sn.get("publishedAt") or "0")[:4] or 0),
+        }
+        relevant.append(item)
+        if item["seconds"] >= long_min:
+            long_rel.append(item)
+
+    top = max(long_rel, key=lambda x: x["views"], default=None)
+    metrics = {
+        "yt_relevant": len(relevant),
+        "yt_long": len(long_rel),
+        "yt_long_views_sum": sum(x["views"] for x in long_rel),
+        "yt_top_views": top["views"] if top else 0,
+        "yt_top_title": top["title"] if top else "",
+        "yt_top_url": f"https://youtu.be/{top['id']}" if top else "",
+        "yt_newest_long_year": max((x["year"] for x in long_rel), default=0) or "",
+    }
+    return metrics, not cached
+
+
+# --------------------------------------------------------------------------- scoring
+
+def pre_score(c: dict, sc: dict) -> float:
+    s = math.log10(1 + c["demand"])
+    if not c["en_title"]:
+        s += sc.get("bonus_no_english_article", 0.75)
+    elif c["en_bytes"] and c["en_bytes"] < sc.get("short_english_article_bytes", 8000):
+        s += sc.get("bonus_short_english_article", 0.25)
+    return s
+
+
+def final_score(c: dict, sc: dict, stale_years: int) -> float:
+    s = c["pre_score"] - sc.get("supply_weight", 0.5) * math.log10(1 + c["yt_long_views_sum"])
+    newest = c.get("yt_newest_long_year") or 0
+    if not newest or newest <= dt.date.today().year - stale_years:
+        s += sc.get("bonus_stale", 0.5)
+    return round(s, 3)
+
+
+# --------------------------------------------------------------------------- commands
+
+def collect_seeds(http: Http, cfg: dict) -> list[tuple[str, str, str]]:
+    out = []
+    for seed in cfg.get("seeds", []):
+        wiki, kind, tag = seed.get("wiki", "en"), seed["type"], seed.get("tag", "")
+        if kind == "category":
+            titles = category_members(http, wiki, seed["title"], int(seed.get("depth", 1)))
+            label = seed["title"]
+        elif kind == "list_page":
+            titles = list_page_links(http, wiki, seed["title"])
+            label = seed["title"]
+        elif kind == "search":
+            titles = search_pages(http, wiki, seed["query"], int(seed.get("limit", 100)))
+            label = f'search "{seed["query"]}"'
+        elif kind == "topics":
+            titles = list(seed["titles"])
+            label = "manual topics"
+        else:
+            log(f"  ! unknown seed type: {kind}")
+            continue
+        if not titles:
+            hint = ("wrong name? try the 'categories' command" if kind == "category"
+                    else "page missing?" if kind == "list_page" else "try other keywords")
+            log(f"  ! {wiki}: {label} -> 0 pages ({hint})")
+        else:
+            log(f"  {wiki}: {label} -> {len(titles)} pages")
+        out += [(wiki, t, tag) for t in titles]
+    return out
+
+
+def cmd_scan(args, cfg: dict, http: Http, cache: Cache) -> None:
+    g, sc, yt = cfg.get("general", {}), cfg.get("scoring", {}), cfg.get("youtube", {})
+    excludes = [re.compile(p) for p in g.get("exclude_title_patterns", [])]
+
+    log("1/4 Collecting seed pages from Wikipedia...")
+    raw = collect_seeds(http, cfg)
+
+    log("2/4 Resolving pages (redirects, disambiguation, English versions)...")
+    by_wiki: dict[str, list[tuple[str, str]]] = {}
+    for wiki, title, tag in raw:
+        by_wiki.setdefault(wiki, []).append((title, tag))
+    cands: dict[str, dict] = {}
+    for wiki, items in by_wiki.items():
+        uniq = list(dict.fromkeys(t for t, _ in items))
+        info = page_info(http, wiki, uniq)
+        for title, tag in items:
+            rec = info.get(title)
+            if not rec or rec.get("missing") or rec.get("disambig"):
+                continue
+            if any(p.search(rec["title"]) for p in excludes):
+                continue
+            key = "en:" + rec["en_title"] if rec.get("en_title") else f"{wiki}:{rec['title']}"
+            c = cands.get(key)
+            if c is None:
+                c = cands[key] = {"source_wiki": wiki, "source_title": rec["title"],
+                                  "en_title": rec.get("en_title"), "tags": set(),
+                                  "src_bytes": rec.get("length", 0)}
+            c["tags"].add(tag)
+    en_titles = [c["en_title"] for c in cands.values() if c["en_title"]]
+    en_info = page_info(http, "en", list(dict.fromkeys(en_titles))) if en_titles else {}
+    for c in cands.values():
+        c["en_bytes"] = en_info.get(c["en_title"], {}).get("length", 0) if c["en_title"] else 0
+    log(f"  {len(cands)} unique topics")
+
+    log("3/4 Fetching pageviews (demand)...")
+    start, end = month_range(int(g.get("months", 12)))
+
+    def fill_demand(c):
+        c["pv_source"] = pageviews(http, c["source_wiki"], c["source_title"], start, end)
+        if c["source_wiki"] != "en" and c["en_title"]:
+            c["pv_en"] = pageviews(http, "en", c["en_title"], start, end)
+        else:
+            c["pv_en"] = c["pv_source"] if c["source_wiki"] == "en" else 0
+        c["demand"] = c["pv_source"] + (c["pv_en"] if c["source_wiki"] != "en" else 0)
+
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        list(ex.map(fill_demand, cands.values()))
+
+    lo, hi = g.get("min_pageviews", 20000), g.get("max_pageviews", 3_000_000)
+    pool = [c for c in cands.values() if lo <= c["demand"] <= hi]
+    for c in pool:
+        c["pre_score"] = pre_score(c, sc)
+    pool.sort(key=lambda c: c["pre_score"], reverse=True)
+    log(f"  {len(pool)} topics within pageview range [{lo:,} .. {hi:,}]")
+
+    api_key = os.environ.get("YOUTUBE_API_KEY") or yt.get("api_key", "")
+    use_yt = not args.no_youtube
+    if use_yt and not api_key:
+        log("  ! YOUTUBE_API_KEY not set -> running demand-only (same as --no-youtube)")
+        use_yt = False
+
+    if use_yt:
+        log(f"4/4 Checking YouTube supply (quota used today: {cache.units_today()} units)...")
+        new_searches, max_new = 0, int(yt.get("max_searches_per_run", 80))
+        stale_years = int(yt.get("stale_after_years", 5))
+        budget_hit = False
+        for c in pool:
+            query = clean_query(c["en_title"] or c["source_title"])
+            params_probe = {"part": "snippet", "q": query, "type": "video",
+                            "maxResults": str(yt.get("results_per_search", 25)), "relevanceLanguage": "en"}
+            if new_searches >= max_new and not http.is_cached(YT_SEARCH, params_probe, YT_TTL):
+                continue  # out of per-run allowance; cached topics still get scored
+            try:
+                metrics, spent = youtube_supply(http, cache, cfg, query, api_key)
+            except BudgetReached:
+                if not budget_hit:
+                    log("  ! daily_unit_budget reached - only already-cached topics will be scored")
+                    budget_hit = True
+                continue
+            except QuotaExceeded:
+                log("  ! YouTube quota exhausted for today - saving what we have")
+                break
+            new_searches += spent
+            c.update(metrics)
+            c["yt_checked"] = True
+            c["score"] = final_score(c, sc, stale_years)
+            if spent and new_searches % 10 == 0:
+                log(f"  {new_searches} new searches, quota today {cache.units_today()}")
+        log(f"  done: {new_searches} new searches, quota used today {cache.units_today()} units")
+    else:
+        log("4/4 YouTube check skipped")
+
+    for c in pool:
+        c.setdefault("yt_checked", False)
+        c.setdefault("score", "")
+    pool.sort(key=lambda c: (c["yt_checked"], c["score"] if c["yt_checked"] else c["pre_score"]), reverse=True)
+    write_csv(Path(args.out), pool, cfg)
+    print_top(pool, 25)
+    log(f"\nSaved {len(pool)} rows -> {args.out}")
+
+
+COLUMNS = ["score", "pre_score", "tags", "source_wiki", "source_title", "en_title", "demand",
+           "pv_source", "pv_en", "en_kb", "yt_checked", "yt_relevant", "yt_long", "yt_long_views_sum",
+           "yt_top_views", "yt_top_title", "yt_top_url", "yt_newest_long_year", "wiki_url"]
+
+
+def write_csv(path: Path, rows: list[dict], cfg: dict) -> None:
+    delim = cfg.get("general", {}).get("csv_delimiter", ";")
+    with open(path, "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f, delimiter=delim)
+        w.writerow(COLUMNS)
+        for c in rows:
+            url = f"https://{c['source_wiki']}.wikipedia.org/wiki/{quote(c['source_title'].replace(' ', '_'))}"
+            w.writerow([
+                c.get("score", ""), round(c["pre_score"], 3), ",".join(sorted(t for t in c["tags"] if t)),
+                c["source_wiki"], c["source_title"], c["en_title"] or "", c["demand"], c["pv_source"],
+                c["pv_en"], round(c["en_bytes"] / 1024, 1), c["yt_checked"], c.get("yt_relevant", ""),
+                c.get("yt_long", ""), c.get("yt_long_views_sum", ""), c.get("yt_top_views", ""),
+                c.get("yt_top_title", ""), c.get("yt_top_url", ""), c.get("yt_newest_long_year", ""), url,
+            ])
+
+
+def print_top(rows: list[dict], n: int) -> None:
+    print(f"\n{'score':>6}  {'demand/yr':>10}  {'yt long':>7}  {'long views':>11}  topic")
+    print("-" * 90)
+    for c in rows[:n]:
+        score = c["score"] if c["yt_checked"] else f"~{c['pre_score']:.2f}"
+        name = c["en_title"] or f"[{c['source_wiki']}] {c['source_title']} (no EN article)"
+        print(f"{score!s:>6}  {c['demand']:>10,}  {c.get('yt_long', '-')!s:>7}  "
+              f"{c.get('yt_long_views_sum', '-') if c['yt_checked'] else '-':>11}  {name[:55]}")
+
+
+def cmd_categories(args, http: Http) -> None:
+    data, _ = http.get_json(WIKI_API.format(wiki=args.wiki), {
+        "action": "query", "format": "json", "formatversion": "2", "list": "search",
+        "srsearch": args.search, "srnamespace": "14", "srlimit": "50"})
+    titles = [h["title"] for h in (data or {}).get("query", {}).get("search", [])]
+    if not titles:
+        print("No categories found.")
+        return
+    rows = []
+    for chunk in chunks(titles, 50):
+        for d in wiki_query(http, args.wiki, prop="categoryinfo", titles="|".join(chunk)):
+            for p in d.get("query", {}).get("pages", []):
+                ci = p.get("categoryinfo", {})
+                rows.append((ci.get("pages", 0), ci.get("subcats", 0), p["title"]))
+    rows.sort(reverse=True)
+    print(f"{'pages':>6} {'subcats':>7}  category")
+    for pages, subcats, title in rows:
+        print(f"{pages:>6} {subcats:>7}  {title}")
+
+
+def main() -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")
+        sys.stderr.reconfigure(errors="replace")
+    ap = argparse.ArgumentParser(description="Find documentary topics with high demand and low YouTube supply.")
+    ap.add_argument("--config", default=str(Path(__file__).with_name("config.toml")))
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("scan", help="run the full scan")
+    s.add_argument("--no-youtube", action="store_true", help="demand only, no YouTube API calls")
+    s.add_argument("--out", default="results.csv")
+    c = sub.add_parser("categories", help="find Wikipedia category names by keyword")
+    c.add_argument("--wiki", default="en", help="en, tr, it, ...")
+    c.add_argument("--search", required=True)
+    args = ap.parse_args()
+
+    cfg_path = Path(args.config)
+    cfg = tomllib.loads(cfg_path.read_text(encoding="utf-8"))
+    cache = Cache(cfg_path.with_name("gapfinder_cache.sqlite"))
+    ua = cfg.get("general", {}).get("user_agent", "GapFinder/0.1")
+    http = Http(cache, ua)
+
+    if args.cmd == "scan":
+        cmd_scan(args, cfg, http, cache)
+    else:
+        cmd_categories(args, http)
+
+
+if __name__ == "__main__":
+    main()
