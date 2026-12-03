@@ -46,6 +46,8 @@ def workdir(tmp_path, monkeypatch):
     monkeypatch.setattr(requests.Session, "get", fakes.fake_get)
     monkeypatch.setenv("YOUTUBE_API_KEY", "fake")
     fakes.SEARCH_CALLS = 0
+    fakes.ALWAYS_429.clear()
+    monkeypatch.setattr(gf.time, "sleep", lambda s: None)
     return tmp_path
 
 
@@ -88,3 +90,11 @@ def test_no_youtube_mode(workdir, monkeypatch):
     rows = run(workdir, monkeypatch, "--no-youtube")
     assert fakes.SEARCH_CALLS == 0
     assert all(r["yt_checked"] == "False" for r in rows)
+
+
+def test_rate_limited_topic_does_not_kill_scan(workdir, monkeypatch):
+    fakes.ALWAYS_429.add(("en", "Heartbleed"))
+    rows = run(workdir, monkeypatch)
+    titles = {r["en_title"] for r in rows}
+    assert "Heartbleed" not in titles          # skipped this run ...
+    assert "Year 2000 problem" in titles       # ... but everything else still finished

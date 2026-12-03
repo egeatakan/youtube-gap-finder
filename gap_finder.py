@@ -34,7 +34,7 @@ import tomllib
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from zoneinfo import ZoneInfo
 
 import requests
@@ -112,10 +112,23 @@ class BudgetReached(Exception):
 
 
 class Http:
-    def __init__(self, cache: Cache, user_agent: str):
+    def __init__(self, cache: Cache, user_agent: str, requests_per_second: float = 4.0):
         self.cache = cache
         self.user_agent = user_agent
         self._local = threading.local()
+        self._min_interval = 1.0 / max(requests_per_second, 0.1)
+        self._next_slot: dict[str, float] = {}
+        self._throttle_lock = threading.Lock()
+
+    def _throttle(self, url: str) -> None:
+        """Polite per-host rate limit, shared across threads."""
+        host = urlsplit(url).netloc
+        with self._throttle_lock:
+            now = time.monotonic()
+            slot = max(now, self._next_slot.get(host, 0.0))
+            self._next_slot[host] = slot + self._min_interval
+        if slot > now:
+            time.sleep(slot - now)
 
     def _session(self) -> requests.Session:
         s = getattr(self._local, "s", None)
@@ -139,9 +152,16 @@ class Http:
         hit, value = self.cache.get(k, ttl)
         if hit:
             return value, True
-        delay = 2.0
-        for attempt in range(5):
-            r = self._session().get(url, params=params, timeout=30)
+        delay, last_error = 2.0, ""
+        for attempt in range(6):
+            self._throttle(url)
+            try:
+                r = self._session().get(url, params=params, timeout=30)
+            except requests.RequestException as e:
+                last_error = type(e).__name__
+                time.sleep(delay)
+                delay = min(delay * 2, 60)
+                continue
             if r.status_code == 404:
                 self.cache.put(k, None)
                 return None, False
@@ -151,14 +171,16 @@ class Http:
                     raise QuotaExceeded("YouTube daily quota exceeded")
                 raise RuntimeError(f"YouTube API 403: {r.text[:300]}")
             if r.status_code in (429, 500, 502, 503, 504):
-                time.sleep(delay)
-                delay *= 2
+                last_error = f"HTTP {r.status_code}"
+                retry_after = r.headers.get("Retry-After", "")
+                time.sleep(min(float(retry_after), 60) if retry_after.isdigit() else delay)
+                delay = min(delay * 2, 60)
                 continue
             r.raise_for_status()
             data = r.json()
             self.cache.put(k, data)
             return data, False
-        raise RuntimeError(f"Gave up after retries: {url}")
+        raise RuntimeError(f"Gave up after retries ({last_error}): {url}")
 
 
 # --------------------------------------------------------------------------- text helpers
@@ -460,16 +482,30 @@ def cmd_scan(args, cfg: dict, http: Http, cache: Cache) -> None:
     log("3/4 Fetching pageviews (demand)...")
     start, end = month_range(int(g.get("months", 12)))
 
+    failed: list[str] = []
+
     def fill_demand(c):
-        c["pv_source"] = pageviews(http, c["source_wiki"], c["source_title"], start, end)
-        if c["source_wiki"] != "en" and c["en_title"]:
-            c["pv_en"] = pageviews(http, "en", c["en_title"], start, end)
-        else:
-            c["pv_en"] = c["pv_source"] if c["source_wiki"] == "en" else 0
+        try:
+            c["pv_source"] = pageviews(http, c["source_wiki"], c["source_title"], start, end)
+            if c["source_wiki"] != "en" and c["en_title"]:
+                c["pv_en"] = pageviews(http, "en", c["en_title"], start, end)
+            else:
+                c["pv_en"] = c["pv_source"] if c["source_wiki"] == "en" else 0
+        except RuntimeError as e:
+            # one stubborn article must not kill the whole scan; it is retried on the next run
+            failed.append(f"{c['source_wiki']}:{c['source_title']} ({e.args[0].split(':')[0]})")
+            c["pv_source"] = c["pv_en"] = 0
         c["demand"] = c["pv_source"] + (c["pv_en"] if c["source_wiki"] != "en" else 0)
 
-    with ThreadPoolExecutor(max_workers=6) as ex:
-        list(ex.map(fill_demand, cands.values()))
+    done = 0
+    with ThreadPoolExecutor(max_workers=3) as ex:
+        for _ in ex.map(fill_demand, cands.values()):
+            done += 1
+            if done % 100 == 0:
+                log(f"  {done}/{len(cands)}")
+    if failed:
+        log(f"  ! {len(failed)} topics failed (skipped, will retry next run): " + ", ".join(failed[:5])
+            + (" ..." if len(failed) > 5 else ""))
 
     lo, hi = g.get("min_pageviews", 20000), g.get("max_pageviews", 3_000_000)
     pool = [c for c in cands.values() if lo <= c["demand"] <= hi]
@@ -593,8 +629,8 @@ def main() -> None:
     cfg_path = Path(args.config)
     cfg = tomllib.loads(cfg_path.read_text(encoding="utf-8"))
     cache = Cache(cfg_path.with_name("gapfinder_cache.sqlite"))
-    ua = cfg.get("general", {}).get("user_agent", "GapFinder/0.1")
-    http = Http(cache, ua)
+    g = cfg.get("general", {})
+    http = Http(cache, g.get("user_agent", "GapFinder/0.1"), float(g.get("requests_per_second", 4)))
 
     if args.cmd == "scan":
         cmd_scan(args, cfg, http, cache)

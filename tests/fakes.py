@@ -36,9 +36,10 @@ YT = {  # query -> list of (title, seconds, views, year)
  "Parmalat": [("The Parmalat scandal - Europe's Enron",1300,400_000,2015)],
 }
 SEARCH_CALLS = 0
+ALWAYS_429: set = set()  # (wiki, title) pairs that the pageviews API keeps rate-limiting
 
 class R:
-    def __init__(s, code, data): s.status_code=code; s._d=data; s.text=json.dumps(data)
+    def __init__(s, code, data): s.status_code=code; s._d=data; s.text=json.dumps(data); s.headers={}
     def json(s): return s._d
     def raise_for_status(s):
         if s.status_code>=400: raise requests.HTTPError(s.status_code)
@@ -75,6 +76,8 @@ def fake_get(self, url, params=None, timeout=None):
     if m:
         wiki,title = m.group(1), unquote(m.group(2))
         assert len(m.group(3))==10 and len(m.group(4))==10
+        if (wiki, title) in ALWAYS_429:
+            return R(429, {})
         v = PV.get((wiki,title))
         if v is None: return R(404,{})
         return R(200,{"items":[{"views":v//12}]*12})
