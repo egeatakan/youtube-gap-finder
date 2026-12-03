@@ -34,6 +34,11 @@ def test_relevance():
     assert gf.relevance(q, "Cooking pasta") == 0
 
 
+def test_legal_suffixes_ignored():
+    q = gf.tokens(gf.clean_query("Apple Inc."))
+    assert gf.relevance(q, "The rise of Apple: full documentary") == 1
+
+
 def test_clean_query():
     assert gf.clean_query("Cirio (company)") == "Cirio"
 
@@ -98,3 +103,33 @@ def test_rate_limited_topic_does_not_kill_scan(workdir, monkeypatch):
     titles = {r["en_title"] for r in rows}
     assert "Heartbleed" not in titles          # skipped this run ...
     assert "Year 2000 problem" in titles       # ... but everything else still finished
+
+
+def test_quota_day_without_tz_database(monkeypatch):
+    def no_tz(key):
+        raise gf.ZoneInfoNotFoundError(key)
+    monkeypatch.setattr(gf, "ZoneInfo", no_tz)
+    assert len(gf.Cache._quota_day()) == 10  # YYYY-MM-DD, no crash
+
+
+def test_tags_filter(workdir, monkeypatch):
+    rows = run(workdir, monkeypatch, "--tags", "italia")
+    assert rows and all("italia" in r["tags"] for r in rows)
+
+
+def test_youtube_query_override(workdir, monkeypatch):
+    cfg = (workdir / "config.toml").read_text(encoding="utf-8")
+    assert cfg.rstrip().splitlines()[-1].startswith('"')  # [youtube_queries] is the last table
+    cfg += '\n"Turkcell" = "Therac-25"\n'   # route Turkcell to a query with known fake videos
+    (workdir / "config.toml").write_text(cfg, encoding="utf-8")
+    rows = {r["en_title"]: r for r in run(workdir, monkeypatch)}
+    assert rows["Turkcell"]["yt_long"] == "1"
+
+
+def test_manual_topics_skip_demand_filter(workdir, monkeypatch):
+    cfg = (workdir / "config.toml").read_text(encoding="utf-8")
+    cfg = cfg.replace("[youtube_queries]", '[[seeds]]\ntype = "topics"\nwiki = "en"\ntag = "pick"\n'
+                      'titles = ["Mariner 1"]\n\n[youtube_queries]')
+    (workdir / "config.toml").write_text(cfg, encoding="utf-8")
+    rows = run(workdir, monkeypatch, "--tags", "pick")   # Mariner 1 has only 1,500 views/yr in the fakes
+    assert [r["en_title"] for r in rows] == ["Mariner 1"]

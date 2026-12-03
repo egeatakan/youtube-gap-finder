@@ -35,7 +35,7 @@ import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import quote, urlsplit
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import requests
 
@@ -54,6 +54,8 @@ YT_VIDEOS_COST = 1
 STOPWORDS = {
     "the", "and", "for", "with", "from", "into", "that", "this", "how", "why", "what",
     "ile", "bir", "olan", "icin", "della", "delle", "degli", "dei", "per", "con", "nel", "una",
+    # legal-form suffixes rarely appear in video titles ("Apple Inc." -> "Apple")
+    "inc", "corp", "corporation", "company", "ltd", "llc", "plc", "spa", "s.p.a", "a.s", "holding",
 }
 
 
@@ -88,7 +90,13 @@ class Cache:
     @staticmethod
     def _quota_day() -> str:
         # YouTube quota resets at midnight Pacific time
-        return dt.datetime.now(ZoneInfo("America/Los_Angeles")).strftime("%Y-%m-%d")
+        try:
+            tz = ZoneInfo("America/Los_Angeles")
+        except ZoneInfoNotFoundError:
+            # Windows has no system tz database unless the "tzdata" package is installed;
+            # a fixed UTC-8 is at most one hour off, which is fine for a daily budget counter
+            tz = dt.timezone(dt.timedelta(hours=-8))
+        return dt.datetime.now(tz).strftime("%Y-%m-%d")
 
     def units_today(self) -> int:
         with self.lock:
@@ -416,7 +424,7 @@ def final_score(c: dict, sc: dict, stale_years: int) -> float:
 
 # --------------------------------------------------------------------------- commands
 
-def collect_seeds(http: Http, cfg: dict) -> list[tuple[str, str, str]]:
+def collect_seeds(http: Http, cfg: dict) -> list[tuple[str, str, str, bool]]:
     out = []
     for seed in cfg.get("seeds", []):
         wiki, kind, tag = seed.get("wiki", "en"), seed["type"], seed.get("tag", "")
@@ -441,7 +449,7 @@ def collect_seeds(http: Http, cfg: dict) -> list[tuple[str, str, str]]:
             log(f"  ! {wiki}: {label} -> 0 pages ({hint})")
         else:
             log(f"  {wiki}: {label} -> {len(titles)} pages")
-        out += [(wiki, t, tag) for t in titles]
+        out += [(wiki, t, tag, kind == "topics") for t in titles]
     return out
 
 
@@ -449,18 +457,22 @@ def cmd_scan(args, cfg: dict, http: Http, cache: Cache) -> None:
     g, sc, yt = cfg.get("general", {}), cfg.get("scoring", {}), cfg.get("youtube", {})
     excludes = [re.compile(p) for p in g.get("exclude_title_patterns", [])]
 
+    only = {t.strip() for t in getattr(args, "tags", "").split(",") if t.strip()}
+    if only:
+        cfg = {**cfg, "seeds": [sd for sd in cfg.get("seeds", []) if sd.get("tag", "") in only]}
+        log(f"Only seeds tagged: {', '.join(sorted(only))} ({len(cfg['seeds'])} seeds)")
     log("1/4 Collecting seed pages from Wikipedia...")
     raw = collect_seeds(http, cfg)
 
     log("2/4 Resolving pages (redirects, disambiguation, English versions)...")
-    by_wiki: dict[str, list[tuple[str, str]]] = {}
-    for wiki, title, tag in raw:
-        by_wiki.setdefault(wiki, []).append((title, tag))
+    by_wiki: dict[str, list[tuple[str, str, bool]]] = {}
+    for wiki, title, tag, manual in raw:
+        by_wiki.setdefault(wiki, []).append((title, tag, manual))
     cands: dict[str, dict] = {}
     for wiki, items in by_wiki.items():
-        uniq = list(dict.fromkeys(t for t, _ in items))
+        uniq = list(dict.fromkeys(t for t, _, _ in items))
         info = page_info(http, wiki, uniq)
-        for title, tag in items:
+        for title, tag, manual in items:
             rec = info.get(title)
             if not rec or rec.get("missing") or rec.get("disambig"):
                 continue
@@ -471,8 +483,9 @@ def cmd_scan(args, cfg: dict, http: Http, cache: Cache) -> None:
             if c is None:
                 c = cands[key] = {"source_wiki": wiki, "source_title": rec["title"],
                                   "en_title": rec.get("en_title"), "tags": set(),
-                                  "src_bytes": rec.get("length", 0)}
+                                  "src_bytes": rec.get("length", 0), "manual": False}
             c["tags"].add(tag)
+            c["manual"] = c["manual"] or manual
     en_titles = [c["en_title"] for c in cands.values() if c["en_title"]]
     en_info = page_info(http, "en", list(dict.fromkeys(en_titles))) if en_titles else {}
     for c in cands.values():
@@ -508,7 +521,8 @@ def cmd_scan(args, cfg: dict, http: Http, cache: Cache) -> None:
             + (" ..." if len(failed) > 5 else ""))
 
     lo, hi = g.get("min_pageviews", 20000), g.get("max_pageviews", 3_000_000)
-    pool = [c for c in cands.values() if lo <= c["demand"] <= hi]
+    # hand-picked topics skip the demand filter: you chose them on purpose
+    pool = [c for c in cands.values() if c["manual"] or lo <= c["demand"] <= hi]
     for c in pool:
         c["pre_score"] = pre_score(c, sc)
     pool.sort(key=lambda c: c["pre_score"], reverse=True)
@@ -526,7 +540,9 @@ def cmd_scan(args, cfg: dict, http: Http, cache: Cache) -> None:
         stale_years = int(yt.get("stale_after_years", 5))
         budget_hit = False
         for c in pool:
-            query = clean_query(c["en_title"] or c["source_title"])
+            overrides = cfg.get("youtube_queries", {})
+            query = (overrides.get(c["source_title"]) or overrides.get(c["en_title"] or "")
+                     or clean_query(c["en_title"] or c["source_title"]))
             params_probe = {"part": "snippet", "q": query, "type": "video",
                             "maxResults": str(yt.get("results_per_search", 25)), "relevanceLanguage": "en"}
             if new_searches >= max_new and not http.is_cached(YT_SEARCH, params_probe, YT_TTL):
@@ -621,6 +637,7 @@ def main() -> None:
     s = sub.add_parser("scan", help="run the full scan")
     s.add_argument("--no-youtube", action="store_true", help="demand only, no YouTube API calls")
     s.add_argument("--out", default="results.csv")
+    s.add_argument("--tags", default="", help="comma-separated: only scan seeds with these tags, e.g. shortlist")
     c = sub.add_parser("categories", help="find Wikipedia category names by keyword")
     c.add_argument("--wiki", default="en", help="en, tr, it, ...")
     c.add_argument("--search", required=True)
