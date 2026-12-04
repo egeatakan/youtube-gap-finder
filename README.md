@@ -31,7 +31,11 @@ Wikipedia API ── resolve redirects, drop disambiguation pages, find English 
 Pageviews API ── yearly demand (source language + English)
    │
    ▼
-YouTube API ──── search each topic, keep relevant videos (keyword overlap),
+Categories ───── drop off-topic pages keyword seeds drag in (sports clubs, singers, elections)
+   │
+   ▼
+YouTube API ──── search each topic, keep videos that name it (generic words like
+   │             "Automobile" or "scandal" ignored, "AT&T"-style names handled),
    │             measure long-form competition. Highest-demand topics go first.
    ▼
 results.csv + top 25 in terminal

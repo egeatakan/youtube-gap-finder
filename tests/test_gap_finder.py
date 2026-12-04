@@ -39,6 +39,31 @@ def test_legal_suffixes_ignored():
     assert gf.relevance(q, "The rise of Apple: full documentary") == 1
 
 
+def test_topic_matcher_ignores_generic_words():
+    saab = gf.topic_matcher("Saab Automobile", 0.6)
+    assert saab("The rise and fall of Saab | Documentary")
+    assert not saab("Volvo history")
+
+
+def test_topic_matcher_handles_symbol_names():
+    att = gf.topic_matcher("AT&T", 0.6)
+    assert att("How AT&T became a monopoly")
+    assert att("The breakup of AT&T's Bell System")
+    assert not att("Attack of the clones")
+
+
+def test_topic_matcher_needs_both_words_of_a_two_word_name():
+    knight = gf.topic_matcher("Knight Capital Group", 0.6)
+    assert knight("How Knight Capital lost $440M in 45 minutes")
+    assert not knight("Capital One review")
+
+
+def test_category_filter_drops_football_clubs(workdir, monkeypatch):
+    titles = {r["source_title"] for r in run(workdir, monkeypatch, "--tags", "italia")}
+    assert "Udinese Calcio" not in titles
+    assert "Parmalat" in titles
+
+
 def test_clean_query():
     assert gf.clean_query("Cirio (company)") == "Cirio"
 

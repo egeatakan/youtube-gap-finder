@@ -58,6 +58,14 @@ STOPWORDS = {
     "inc", "corp", "corporation", "company", "ltd", "llc", "plc", "spa", "s.p.a", "a.s", "holding",
 }
 
+# Words that describe what a thing is rather than which thing it is. Videos about "Saab Automobile"
+# say "Saab", not "Saab Automobile", so these are left out when deciding if a video is on topic.
+GENERIC = {
+    "automobile", "automobiles", "motors", "motor", "group", "gruppo", "grubu", "calcio", "club",
+    "scandal", "scandals", "scandalo", "skandali", "affair", "affaire", "case", "caso", "davasi",
+    "bank", "banca", "banco", "bankasi", "airlines", "airline", "brand", "foundation",
+}
+
 
 def log(msg: str) -> None:
     print(msg, file=sys.stderr, flush=True)
@@ -215,6 +223,30 @@ def relevance(query_tokens: list[str], text: str) -> float:
     return sum(t in have for t in query_tokens) / len(query_tokens)
 
 
+def _words(s: str) -> set[str]:
+    # "AT&T's" -> {"att", "s"}: punctuation inside a word is dropped, so short brand names survive
+    s = re.sub(r"['’]s\b", "", norm(s))
+    return set(re.sub(r"[^\w\s]", "", s).split())
+
+
+def topic_matcher(query: str, min_rel: float):
+    """Return a predicate text -> bool telling whether a video is about this topic.
+
+    - distinctive words only (generic ones like "Automobile" or "scandal" are dropped)
+    - one or two distinctive words: all must appear; three or more: at least min_rel of them
+    - no usable word at all ("AT&T"): the name with punctuation removed must appear as a word
+    """
+    toks = tokens(query)
+    core = [t for t in toks if t not in GENERIC] or toks
+    if core:
+        need = 1.0 if len(core) <= 2 else min_rel
+        return lambda text: relevance(core, text) >= need - 1e-9
+    compact = re.sub(r"[^\w]", "", norm(query))
+    if not compact:
+        return lambda text: False
+    return lambda text: compact in _words(text)
+
+
 _DUR = re.compile(r"P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?")
 
 
@@ -327,6 +359,18 @@ def page_info(http: Http, wiki: str, titles: list[str]) -> dict[str, dict]:
     return result
 
 
+def page_categories(http: Http, wiki: str, titles: list[str]) -> dict[str, list[str]]:
+    """title -> visible category names (without the "Category:" prefix)."""
+    out: dict[str, list[str]] = {}
+    for chunk in chunks(titles, 50):
+        for data in wiki_query(http, wiki, prop="categories", titles="|".join(chunk),
+                               clshow="!hidden", cllimit="max"):
+            for p in data.get("query", {}).get("pages", []):
+                cats = out.setdefault(p["title"], [])
+                cats += [c["title"].split(":", 1)[-1] for c in p.get("categories", [])]
+    return out
+
+
 def month_range(months: int) -> tuple[str, str]:
     first_this = dt.date.today().replace(day=1)
     end = first_this - dt.timedelta(days=1)
@@ -370,14 +414,13 @@ def youtube_supply(http: Http, cache: Cache, cfg: dict, query: str, api_key: str
             cache.add_units(YT_VIDEOS_COST)
         videos = (vdata or {}).get("items", [])
 
-    qtok = tokens(query)
-    min_rel = yt.get("min_relevance", 0.6)
+    on_topic = topic_matcher(query, yt.get("min_relevance", 0.6))
     long_min = yt.get("long_video_min_minutes", 8) * 60
     relevant, long_rel = [], []
     for v in videos:
         sn = v.get("snippet", {})
         text = sn.get("title", "") + " " + sn.get("description", "")[:500]
-        if relevance(qtok, text) < min_rel:
+        if not on_topic(text):
             continue
         item = {
             "title": sn.get("title", ""),
@@ -523,6 +566,25 @@ def cmd_scan(args, cfg: dict, http: Http, cache: Cache) -> None:
     lo, hi = g.get("min_pageviews", 20000), g.get("max_pageviews", 3_000_000)
     # hand-picked topics skip the demand filter: you chose them on purpose
     pool = [c for c in cands.values() if c["manual"] or lo <= c["demand"] <= hi]
+
+    # drop off-topic pages that keyword seeds drag in (football clubs, singers, elections...)
+    cat_rx = [re.compile(p, re.I) for p in g.get("exclude_category_patterns", [])]
+    if cat_rx:
+        by_src: dict[str, list[dict]] = {}
+        for c in pool:
+            if not c["manual"]:
+                by_src.setdefault(c["source_wiki"], []).append(c)
+        dropped = 0
+        for wiki, items in by_src.items():
+            cats = page_categories(http, wiki, [c["source_title"] for c in items])
+            for c in items:
+                names = [norm(x) for x in cats.get(c["source_title"], [])]
+                if any(rx.search(n) for rx in cat_rx for n in names):
+                    c["excluded"] = True
+                    dropped += 1
+        pool = [c for c in pool if not c.get("excluded")]
+        if dropped:
+            log(f"  {dropped} off-topic pages dropped by category (sports, music, elections, ...)")
     for c in pool:
         c["pre_score"] = pre_score(c, sc)
     pool.sort(key=lambda c: c["pre_score"], reverse=True)
