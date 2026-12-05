@@ -27,6 +27,23 @@ pip install -r requirements.txt
    - Windows PowerShell: `$env:YOUTUBE_API_KEY="AIza..."`
    - Kalıcı yapmak için: `setx YOUTUBE_API_KEY "AIza..."` (yeni terminal aç)
 
+## Masaüstü uygulaması
+
+`GapFinder.exe` tüm işi tek pencereden yapar: YouTube API anahtarını yapıştırıp kaydedersin (bilgisayarındaki, git'e gitmeyen `.env` dosyasında durur), bugünkü kotayı görürsün, **Start scan** ile taramayı başlatır, sonuçları aynı pencerede incelersin.
+
+- **Sonuç tablosu:** her sütuna göre sıralanır; skor, kaynak dil, rakip video sayısı ve "İngilizce makalesi yok" filtresi var, isimle arama yapılabilir. Skoru 4 ve üstü olan satırlar yeşil.
+- Bir konuya **çift tıklayınca** Wikipedia sayfası, **sağ tıklayınca** en güçlü rakip video açılır.
+- **★** ile konuları kısa listeye eklersin (`starred.txt`); "Export view…" filtrelenmiş tabloyu CSV olarak kaydeder.
+- **Scan log** sekmesi taramanın ilerlemesini canlı gösterir.
+
+Exe'yi GitHub'daki Releases / Actions bölümünden indirebilir ya da Windows'ta kendin derleyebilirsin:
+
+```
+build_exe.bat
+```
+
+Bu, `GapFinder.exe`'yi `config.toml` ile aynı klasöre koyar; ikisi aynı klasörde kalmalı (önbellek ve sonuçlar da oraya yazılır). Derlemeden `python gap_finder_gui.py` komutuyla (ya da `start.bat`'a çift tıklayarak) aynı pencereyi açabilirsin. Komut satırı kullanımı eskisi gibi çalışır.
+
 ## Kullanım
 
 ```

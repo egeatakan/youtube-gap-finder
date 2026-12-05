@@ -65,6 +65,27 @@ Get a free API key: Google Cloud Console → new project → enable **YouTube Da
 
 Put your e-mail in `user_agent` in `config.toml`, as Wikimedia's API policy requires.
 
+## Desktop app
+
+`GapFinder.exe` is a small window for the whole workflow: paste your YouTube API key (saved in a local,
+git-ignored `.env`), see today's quota, press **Start scan** and browse the results.
+
+- **Results table:** sort by any column, filter by score, source wiki, number of competing videos and
+  "no English article", search by name. Rows with score 4+ are green.
+- **Double-click** a topic to open its Wikipedia page; **right-click** to open the strongest competing video.
+- **★** marks a topic for your shortlist (saved in `starred.txt`); "Export view…" saves the filtered table as CSV.
+- **Scan log** shows the progress live.
+
+Get the exe either from the repository's Releases / Actions artifacts, or build it yourself on Windows:
+
+```
+build_exe.bat
+```
+
+This puts `GapFinder.exe` next to `config.toml`; keep them in the same folder (the cache and results are
+written there too). Without building, `python gap_finder_gui.py` (or double-clicking `start.bat`) opens the
+same window. The command line keeps working exactly as before.
+
 ## Configuration
 
 `config.toml` holds the seeds and scoring weights. The default seeds cover two areas:

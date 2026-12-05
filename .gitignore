@@ -5,3 +5,8 @@ gapfinder_cache.sqlite
 results*.csv
 .venv/
 .env
+starred.txt
+build/
+dist/
+*.spec
+GapFinder.exe
