@@ -179,3 +179,12 @@ def test_sources_file_roundtrip_and_override(tmp_path):
     cfg = gf.apply_sources({"seeds": [{"type": "topics"}]}, tmp_path / "config.toml")
     assert len(cfg["seeds"]) == 2
     assert gf.apply_sources({"seeds": [1]}, tmp_path / "other" / "config.toml") == {"seeds": [1]}
+
+
+def test_plain_keywords_are_searched_in_every_language(tmp_path):
+    prof = {"themes": [], "languages": ["en", "it"], "keywords": ["Parmalat", "crac"], "topics": []}
+    seeds = gf.build_seeds(prof)
+    assert {(s["wiki"], s["query"]) for s in seeds} == {("en", "Parmalat"), ("it", "Parmalat"),
+                                                        ("en", "crac"), ("it", "crac")}
+    gf.save_sources(tmp_path / "sources.toml", prof)
+    assert gf.load_sources(tmp_path / "sources.toml")["keywords"] == ["Parmalat", "crac"]

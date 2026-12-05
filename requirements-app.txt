@@ -1,0 +1,2 @@
+# Only needed for the desktop app (gap_finder_gui.py / GapFinder.exe)
+PySide6>=6.6

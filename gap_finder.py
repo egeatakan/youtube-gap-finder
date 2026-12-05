@@ -514,7 +514,11 @@ def build_seeds(profile: dict) -> list[dict]:
         if theme == "tech" and "en" in langs:
             seeds += [{**s, "tag": "tech"} for s in TECH_EXTRA]
     for kw in profile.get("keywords", []):
-        if kw.get("query", "").strip():
+        if isinstance(kw, str):  # a plain keyword is searched on every chosen Wikipedia
+            if kw.strip():
+                seeds += [{"type": "search", "wiki": w, "query": kw.strip(), "limit": 50, "tag": "mine"}
+                          for w in langs]
+        elif kw.get("query", "").strip():
             seeds.append({"type": "search", "wiki": kw.get("wiki", "en"), "query": kw["query"].strip(),
                           "limit": int(kw.get("limit", 100)), "tag": "mine"})
     by_wiki: dict[str, list[str]] = {}
@@ -540,8 +544,12 @@ def save_sources(path: Path, profile: dict) -> None:
     lines = ["# Written by the Gap Finder app. Delete this file to go back to the seeds in config.toml.", "",
              "[profile]", f"themes = {_toml_str(profile.get('themes', []))}",
              f"languages = {_toml_str(profile.get('languages', []))}", ""]
+    plain = [k for k in profile.get("keywords", []) if isinstance(k, str)]
+    lines.insert(-1, f"keywords = {_toml_str(plain)}")
     for kw in profile.get("keywords", []):
-        lines += ["[[profile.keywords]]", f"wiki = {_toml_str(kw['wiki'])}", f"query = {_toml_str(kw['query'])}", ""]
+        if isinstance(kw, dict):
+            lines += ["[[profile.keyword_rules]]", f"wiki = {_toml_str(kw['wiki'])}",
+                      f"query = {_toml_str(kw['query'])}", ""]
     for t in profile.get("topics", []):
         lines += ["[[profile.topics]]", f"wiki = {_toml_str(t['wiki'])}", f"title = {_toml_str(t['title'])}", ""]
     for sd in build_seeds(profile):
@@ -558,7 +566,8 @@ def load_sources(path: Path) -> dict | None:
     data = tomllib.loads(path.read_text(encoding="utf-8"))
     prof = data.get("profile", {})
     return {"themes": prof.get("themes", []), "languages": prof.get("languages", []),
-            "keywords": prof.get("keywords", []), "topics": prof.get("topics", []),
+            "keywords": list(prof.get("keywords", [])) + list(prof.get("keyword_rules", [])),
+            "topics": prof.get("topics", []),
             "seeds": data.get("seeds", [])}
 
 

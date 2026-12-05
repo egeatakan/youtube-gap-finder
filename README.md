@@ -75,8 +75,8 @@ git-ignored `.env`), see today's quota, press **Start scan** and browse the resu
   article or your starred ones. Rows with score 4+ are green. Selecting a topic shows its details with
   buttons to open the Wikipedia page or the strongest competing video.
 - **What to look for:** pick kinds of story (scandals, company collapses, fraud, corruption, disasters,
-  tech failures) and which Wikipedias to search (English, Turkish, Italian, German, French, Spanish), or add
-  your own keywords and exact topics. The choice is saved in `sources.toml` and replaces the seeds in
+  tech failures) and which Wikipedias to search (English, Turkish, Italian, German, French, Spanish), and type
+  your own topics like YouTube tags (Enter or comma adds one). The choice is saved in `sources.toml` and replaces the seeds in
   `config.toml`; delete it (or press "Use the default list") to go back.
 - **★** adds a topic to your shortlist (saved in `starred.txt`); "Export…" saves the list as CSV.
 
@@ -87,7 +87,7 @@ build_exe.bat
 ```
 
 This puts `GapFinder.exe` next to `config.toml`; keep them in the same folder (the cache and results are
-written there too). Without building, `python gap_finder_gui.py` (or double-clicking `start.bat`) opens the
+written there too). Without building, `pip install -r requirements-app.txt` and then `python gap_finder_gui.py` (or double-clicking `start.bat`) opens the
 same window. The command line keeps working exactly as before.
 
 ## Configuration
