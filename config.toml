@@ -3,12 +3,24 @@
 [general]
 # Wikimedia asks for a User-Agent with contact info. Put your e-mail here.
 user_agent = "YouTubeGapFinder/0.1 (contact: your-email@example.com)"
+requests_per_second = 4      # polite rate limit per host; lower it if you see HTTP 429
 months = 12                  # demand window: pageviews over the last N months
 min_pageviews = 10000        # below this nobody is curious
-max_pageviews = 3000000      # above this: huge generic topics like "United States"
+max_pageviews = 1000000      # above this: huge generic topics like "Apple Inc." or "NASA"
 csv_delimiter = ";"          # ";" opens correctly in European Excel; Google Sheets reads both
 exclude_title_patterns = [
   "^List of", "^Lists of", "^Liste", "^Lista", "^Elenco", "^Timeline", "^\\d{4}$",
+]
+# Keyword seeds ("scandalo", "iflas") also pull in football clubs, singers, elections and
+# living people. A page is dropped if any of its categories matches one of these
+# (case and accents ignored; hand-picked "topics" seeds are never dropped).
+exclude_category_patterns = [
+  "calci", "football", "futbol", "soccer", "spor kulup", "basket", "olimpi", "olympic",
+  "cantant", "singer", "sarkici", "rapper", "musicist", "musician", "album", "gruppi musicali",
+  "musical groups", "muzik gruplari", "\\bfilms?\\b", "^film ", "serie televisive",
+  "television series", "televizyon dizileri", "attori", "actors", "oyunculari",
+  "elezioni", "elections", "secimleri", "political parties", "partiti politici", "siyasi partiler",
+  "living people", "persone viventi", "yasayan insanlar", "video games", "videogiochi",
 ]
 
 [youtube]
@@ -80,7 +92,7 @@ tag = "turkiye"
 [[seeds]]
 type = "search"
 wiki = "tr"
-query = "skandalı"           # scandal
+query = "intitle:skandalı"  # scandal, in the title
 limit = 100
 tag = "turkiye"
 
@@ -109,7 +121,7 @@ tag = "italia"
 [[seeds]]
 type = "search"
 wiki = "it"
-query = "scandalo"           # scandal
+query = "intitle:scandalo"   # scandal, in the title
 limit = 100
 tag = "italia"
 
@@ -119,3 +131,44 @@ tag = "italia"
 # wiki = "en"
 # titles = ["Knight Capital Group", "Therac-25"]
 # tag = "manual"
+
+# ---- shortlist: hand-picked story candidates from the first scan ----
+# Run only these:  python gap_finder.py scan --tags shortlist --out shortlist.csv
+
+[[seeds]]
+type = "topics"
+wiki = "en"
+tag = "shortlist"
+titles = [
+  "Lockheed bribery scandals", "Banco Ambrosiano", "Roberto Calvi", "Michele Sindona",
+  "Propaganda Due", "Parmalat", "Susurluk scandal", "Birgenair",
+  "Therac-25", "Knight Capital Group", "London Ambulance Service",
+  "Sony BMG copy protection rootkit scandal", "2009–2011 Toyota vehicle recalls",
+  "1994 Mull of Kintyre Chinook crash", "Mars Climate Orbiter", "Northeast blackout of 2003",
+  "Bangladesh Bank robbery", "Wirecard scandal", "Olympus scandal", "Barings Bank",
+]
+
+[[seeds]]
+type = "topics"
+wiki = "tr"
+tag = "shortlist"
+titles = ["Hakan Uzan", "İmar Bankası"]
+
+[[seeds]]
+type = "topics"
+wiki = "it"
+tag = "shortlist"
+titles = [
+  "Scandalo del vino al metanolo in Italia", "Scandalo Lockheed in Italia",
+  "Mercatone Uno", "Felice Riva", "Cecchi Gori Group",
+]
+
+# English YouTube queries for topics that have no English Wikipedia article
+[youtube_queries]
+"Hakan Uzan" = "Uzan family Motorola fraud"
+"İmar Bankası" = "Imar Bank Turkey fraud"
+"Scandalo del vino al metanolo in Italia" = "1986 Italian methanol wine scandal"
+"Scandalo Lockheed in Italia" = "Lockheed scandal Italy"
+"Mercatone Uno" = "Mercatone Uno bankruptcy"
+"Felice Riva" = "Felice Riva Vallesusa bankruptcy"
+"Cecchi Gori Group" = "Cecchi Gori bankruptcy"
