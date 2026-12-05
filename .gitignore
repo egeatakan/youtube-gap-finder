@@ -11,3 +11,5 @@ dist/
 *.spec
 GapFinder.exe
 sources.toml
+.vscode/
+shortlist.csv
