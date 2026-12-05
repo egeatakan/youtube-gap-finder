@@ -52,7 +52,7 @@ Python 3.11 veya üstü gerekir.
 pip install -r requirements.txt
 ```
 
-`config.toml` içindeki `user_agent` satırına e-postanı yaz (Wikimedia bunu istiyor).
+Wikimedia, isteklerde bir iletişim adresi istiyor. E-postanı klasördeki `.env` dosyasına `GAPFINDER_CONTACT=sen@ornek.com` diye yaz (uygulamada: Settings → Your e-mail). `.env` git'e gitmez, böylece `config.toml` herkesle paylaşılabilir.
 
 ### YouTube API anahtarı (ücretsiz)
 

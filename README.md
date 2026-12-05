@@ -98,7 +98,7 @@ python gap_finder.py categories --wiki tr --search iflas
 
 Get a free API key: Google Cloud Console → new project → enable **YouTube Data API v3** → Credentials → API key.
 
-Put your e-mail in `user_agent` in `config.toml`, as Wikimedia's API policy requires.
+Wikimedia's API policy asks for a contact address. Put it in a `.env` file next to the script as `GAPFINDER_CONTACT=you@example.com` (in the app: Settings → Your e-mail). `.env` is git-ignored, so `config.toml` stays shareable.
 
 ## Desktop app
 

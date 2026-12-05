@@ -579,6 +579,24 @@ def apply_sources(cfg: dict, cfg_path: Path) -> dict:
     return cfg
 
 
+def load_dotenv(path: Path) -> None:
+    """Read KEY=value lines from a local .env file into the environment (existing variables win)."""
+    if not path.exists():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if "=" in line and not line.lstrip().startswith("#"):
+            k, v = line.split("=", 1)
+            os.environ.setdefault(k.strip(), v.strip().strip('"'))
+
+
+def user_agent(general: dict) -> str:
+    """Wikimedia asks for a contact address. Keep yours in .env (GAPFINDER_CONTACT) so config.toml can be shared."""
+    contact = os.environ.get("GAPFINDER_CONTACT", "").strip()
+    if contact:
+        return f"YouTubeGapFinder/0.1 (contact: {contact})"
+    return general.get("user_agent", "YouTubeGapFinder/0.1")
+
+
 def collect_seeds(http: Http, cfg: dict) -> list[tuple[str, str, str, bool]]:
     out = []
     for seed in cfg.get("seeds", []):
@@ -818,10 +836,11 @@ def main() -> None:
     args = ap.parse_args()
 
     cfg_path = Path(args.config)
+    load_dotenv(cfg_path.with_name(".env"))
     cfg = apply_sources(tomllib.loads(cfg_path.read_text(encoding="utf-8")), cfg_path)
     cache = Cache(cfg_path.with_name("gapfinder_cache.sqlite"))
     g = cfg.get("general", {})
-    http = Http(cache, g.get("user_agent", "GapFinder/0.1"), float(g.get("requests_per_second", 4)))
+    http = Http(cache, user_agent(g), float(g.get("requests_per_second", 4)))
 
     if args.cmd == "scan":
         cmd_scan(args, cfg, http, cache)

@@ -119,20 +119,28 @@ QMessageBox {{ background: {SURFACE}; }}
 
 # ------------------------------------------------------------------ small helpers
 
-def read_key() -> str:
+def read_env(name: str) -> str:
     if ENV_FILE.exists():
         for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
-            if line.startswith("YOUTUBE_API_KEY="):
+            if line.startswith(name + "="):
                 return line.split("=", 1)[1].strip().strip('"')
-    return os.environ.get("YOUTUBE_API_KEY", "")
+    return os.environ.get(name, "")
 
 
-def write_key(key: str) -> None:
+def write_env(name: str, value: str) -> None:
     keep = [ln for ln in (ENV_FILE.read_text(encoding="utf-8").splitlines() if ENV_FILE.exists() else [])
-            if not ln.startswith("YOUTUBE_API_KEY=")]
-    if key:
-        keep.append(f"YOUTUBE_API_KEY={key}")
+            if not ln.startswith(name + "=")]
+    if value:
+        keep.append(f"{name}={value}")
     ENV_FILE.write_text("\n".join(keep) + ("\n" if keep else ""), encoding="utf-8")
+    if value:
+        os.environ[name] = value
+    else:
+        os.environ.pop(name, None)
+
+
+def read_key() -> str:
+    return read_env("YOUTUBE_API_KEY")
 
 
 def load_config() -> dict:
@@ -393,7 +401,7 @@ class ScanWorker(QObject):
             cfg = gf.apply_sources(load_config(), CONFIG)
             cache = gf.Cache(CACHE)
             g = cfg.get("general", {})
-            http = gf.Http(cache, g.get("user_agent", "GapFinder/0.1"), float(g.get("requests_per_second", 4)))
+            http = gf.Http(cache, gf.user_agent(g), float(g.get("requests_per_second", 4)))
             gf.cmd_scan(self.args, cfg, http, cache)
             ok = True
         except Exception:
@@ -1016,6 +1024,18 @@ class Main(QMainWindow):
         bl.addLayout(row)
         self.key_ok = label("", "ok")
         bl.addWidget(self.key_ok)
+        bl.addSpacing(8)
+        bl.addWidget(label("Your e-mail (for Wikipedia)"))
+        bl.addWidget(label("Wikipedia asks tools to include a contact address in their requests. It is only sent "
+                           "to Wikipedia and stored on this computer.", "small", True))
+        crow = QHBoxLayout()
+        self.contact_edit = QLineEdit(read_env("GAPFINDER_CONTACT"))
+        self.contact_edit.setPlaceholderText("you@example.com")
+        crow.addWidget(self.contact_edit, 1)
+        crow.addWidget(button("Save", "primary", lambda: (write_env("GAPFINDER_CONTACT",
+                                                                    self.contact_edit.text().strip()),
+                                                          self.key_ok.setText("✓ Saved"))))
+        bl.addLayout(crow)
         lay.addWidget(box)
 
         box2, bl2 = card()
@@ -1037,7 +1057,7 @@ class Main(QMainWindow):
         return w
 
     def save_key(self):
-        write_key(self.key_edit.text().strip())
+        write_env("YOUTUBE_API_KEY", self.key_edit.text().strip())
         self.key_ok.setText("✓ Saved" if self.key_edit.text().strip() else "Key removed")
         self.refresh_scan()
 
@@ -1084,6 +1104,7 @@ def main():
     p.drawEllipse(18, 18, 28, 28)
     p.end()
     app.setWindowIcon(QIcon(pm))
+    gf.load_dotenv(ENV_FILE)
     win = Main()
     win.show()
     dark_title_bar(win)

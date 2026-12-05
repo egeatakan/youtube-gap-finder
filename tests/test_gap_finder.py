@@ -188,3 +188,13 @@ def test_plain_keywords_are_searched_in_every_language(tmp_path):
                                                         ("en", "crac"), ("it", "crac")}
     gf.save_sources(tmp_path / "sources.toml", prof)
     assert gf.load_sources(tmp_path / "sources.toml")["keywords"] == ["Parmalat", "crac"]
+
+
+def test_contact_from_dotenv(tmp_path, monkeypatch):
+    monkeypatch.delenv("GAPFINDER_CONTACT", raising=False)
+    (tmp_path / ".env").write_text("YOUTUBE_API_KEY=abc\nGAPFINDER_CONTACT=me@example.org\n", encoding="utf-8")
+    gf.load_dotenv(tmp_path / ".env")
+    assert "me@example.org" in gf.user_agent({"user_agent": "fallback"})
+    monkeypatch.delenv("GAPFINDER_CONTACT")
+    monkeypatch.delenv("YOUTUBE_API_KEY", raising=False)
+    assert gf.user_agent({"user_agent": "fallback"}) == "fallback"
