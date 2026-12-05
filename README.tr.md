@@ -31,10 +31,9 @@ pip install -r requirements.txt
 
 `GapFinder.exe` tüm işi tek pencereden yapar: YouTube API anahtarını yapıştırıp kaydedersin (bilgisayarındaki, git'e gitmeyen `.env` dosyasında durur), bugünkü kotayı görürsün, **Start scan** ile taramayı başlatır, sonuçları aynı pencerede incelersin.
 
-- **Sonuç tablosu:** her sütuna göre sıralanır; skor, kaynak dil, rakip video sayısı ve "İngilizce makalesi yok" filtresi var, isimle arama yapılabilir. Skoru 4 ve üstü olan satırlar yeşil.
-- Bir konuya **çift tıklayınca** Wikipedia sayfası, **sağ tıklayınca** en güçlü rakip video açılır.
-- **★** ile konuları kısa listeye eklersin (`starred.txt`); "Export view…" filtrelenmiş tabloyu CSV olarak kaydeder.
-- **Scan log** sekmesi taramanın ilerlemesini canlı gösterir.
+- **Başlangıç ekranı:** tek bir **Start scan** düğmesi ve ilerleme çubuğu; sonuçları açmak için **Show list**.
+- **Konu listesi:** her sütuna göre sıralanır, arama yapılabilir; en iyi konular, İngilizce makalesi olmayanlar ya da yıldızladıkların filtrelenebilir. Skoru 4 ve üstü olan satırlar yeşil. Bir konu seçince sağda ayrıntıları ve Wikipedia sayfasını ya da en güçlü rakip videoyu açan düğmeler çıkar.
+- **★** ile konuları kısa listeye eklersin (`starred.txt`); "Export…" listeyi CSV olarak kaydeder.
 
 Exe'yi GitHub'daki Releases / Actions bölümünden indirebilir ya da Windows'ta kendin derleyebilirsin:
 

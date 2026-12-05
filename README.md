@@ -70,11 +70,11 @@ Put your e-mail in `user_agent` in `config.toml`, as Wikimedia's API policy requ
 `GapFinder.exe` is a small window for the whole workflow: paste your YouTube API key (saved in a local,
 git-ignored `.env`), see today's quota, press **Start scan** and browse the results.
 
-- **Results table:** sort by any column, filter by score, source wiki, number of competing videos and
-  "no English article", search by name. Rows with score 4+ are green.
-- **Double-click** a topic to open its Wikipedia page; **right-click** to open the strongest competing video.
-- **★** marks a topic for your shortlist (saved in `starred.txt`); "Export view…" saves the filtered table as CSV.
-- **Scan log** shows the progress live.
+- **Start screen:** one **Start scan** button with a progress bar, and **Show list** to open the results.
+- **Topic list:** sort by any column, search, and filter to the best topics, topics with no English
+  article or your starred ones. Rows with score 4+ are green. Selecting a topic shows its details with
+  buttons to open the Wikipedia page or the strongest competing video.
+- **★** adds a topic to your shortlist (saved in `starred.txt`); "Export…" saves the list as CSV.
 
 Get the exe either from the repository's Releases / Actions artifacts, or build it yourself on Windows:
 
