@@ -33,6 +33,7 @@ pip install -r requirements.txt
 
 - **Başlangıç ekranı:** tek bir **Start scan** düğmesi ve ilerleme çubuğu; sonuçları açmak için **Show list**.
 - **Konu listesi:** her sütuna göre sıralanır, arama yapılabilir; en iyi konular, İngilizce makalesi olmayanlar ya da yıldızladıkların filtrelenebilir. Skoru 4 ve üstü olan satırlar yeşil. Bir konu seçince sağda ayrıntıları ve Wikipedia sayfasını ya da en güçlü rakip videoyu açan düğmeler çıkar.
+- **Ne aranacak:** hikâye türlerini (skandallar, batan şirketler, dolandırıcılık, yolsuzluk, felaketler, teknoloji arızaları) ve hangi Wikipedia'ların taranacağını (İngilizce, Türkçe, İtalyanca, Almanca, Fransızca, İspanyolca) seçersin; kendi anahtar kelimelerini ve konularını da ekleyebilirsin. Seçim `sources.toml` dosyasına kaydedilir ve `config.toml`'daki tohumların yerine geçer; silersen (ya da "Use the default list"e basarsan) varsayılana dönersin.
 - **★** ile konuları kısa listeye eklersin (`starred.txt`); "Export…" listeyi CSV olarak kaydeder.
 
 Exe'yi GitHub'daki Releases / Actions bölümünden indirebilir ya da Windows'ta kendin derleyebilirsin:

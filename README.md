@@ -74,6 +74,10 @@ git-ignored `.env`), see today's quota, press **Start scan** and browse the resu
 - **Topic list:** sort by any column, search, and filter to the best topics, topics with no English
   article or your starred ones. Rows with score 4+ are green. Selecting a topic shows its details with
   buttons to open the Wikipedia page or the strongest competing video.
+- **What to look for:** pick kinds of story (scandals, company collapses, fraud, corruption, disasters,
+  tech failures) and which Wikipedias to search (English, Turkish, Italian, German, French, Spanish), or add
+  your own keywords and exact topics. The choice is saved in `sources.toml` and replaces the seeds in
+  `config.toml`; delete it (or press "Use the default list") to go back.
 - **★** adds a topic to your shortlist (saved in `starred.txt`); "Export…" saves the list as CSV.
 
 Get the exe either from the repository's Releases / Actions artifacts, or build it yourself on Windows:

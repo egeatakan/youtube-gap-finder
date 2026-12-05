@@ -467,6 +467,109 @@ def final_score(c: dict, sc: dict, stale_years: int) -> float:
 
 # --------------------------------------------------------------------------- commands
 
+# --------------------------------------------------------------------------- user sources
+# The desktop app lets each user pick what to look for. The choice is saved in sources.toml next to
+# config.toml; when that file exists its seeds replace the [[seeds]] in config.toml.
+
+LANGUAGES = {"en": "English", "tr": "Türkçe", "it": "Italiano", "de": "Deutsch", "fr": "Français", "es": "Español"}
+
+THEMES = {  # theme -> (label, description, {wiki: search query})
+    "scandals": ("Scandals", "Political and business scandals", {
+        "en": "intitle:scandal", "tr": "intitle:skandalı", "it": "intitle:scandalo",
+        "de": "intitle:Affäre", "fr": "intitle:affaire", "es": "intitle:escándalo"}),
+    "collapses": ("Company collapses", "Bankruptcies and failed companies", {
+        "en": "bankruptcy company collapse", "tr": "iflas", "it": "fallimento", "de": "Insolvenz Unternehmen",
+        "fr": "faillite entreprise", "es": "quiebra empresa"}),
+    "fraud": ("Fraud & scams", "Ponzi schemes, swindles, fake companies", {
+        "en": "Ponzi scheme fraud", "tr": "dolandırıcılık", "it": "truffa", "de": "Betrug",
+        "fr": "escroquerie", "es": "estafa"}),
+    "corruption": ("Corruption cases", "Bribery and corruption trials", {
+        "en": "bribery scandal", "tr": "yolsuzluk davası", "it": "tangenti inchiesta", "de": "Korruptionsaffäre",
+        "fr": "affaire de corruption", "es": "caso de corrupción"}),
+    "disasters": ("Disasters", "Accidents and disasters people still look up", {
+        "en": "intitle:disaster", "tr": "intitle:faciası", "it": "intitle:disastro", "de": "intitle:Unglück",
+        "fr": "intitle:catastrophe", "es": "intitle:tragedia"}),
+    "tech": ("Tech failures", "Software bugs, outages, computer errors", {
+        "en": "software bug outage", "de": "Softwarefehler", "fr": "bogue informatique", "it": "bug software",
+        "es": "error de software", "tr": "yazılım hatası"}),
+}
+TECH_EXTRA = [  # well-known English pages for the tech theme
+    {"type": "category", "wiki": "en", "title": "Category:Computer errors", "depth": 1},
+    {"type": "category", "wiki": "en", "title": "Category:Software bugs", "depth": 1},
+    {"type": "list_page", "wiki": "en", "title": "List of software bugs"},
+]
+
+
+def build_seeds(profile: dict) -> list[dict]:
+    """Turn a profile (themes, languages, own keywords, own topics) into seeds."""
+    seeds = []
+    langs = [w for w in profile.get("languages", []) if w in LANGUAGES]
+    for theme in profile.get("themes", []):
+        if theme not in THEMES:
+            continue
+        for wiki in langs:
+            q = THEMES[theme][2].get(wiki)
+            if q:
+                seeds.append({"type": "search", "wiki": wiki, "query": q, "limit": 100, "tag": theme})
+        if theme == "tech" and "en" in langs:
+            seeds += [{**s, "tag": "tech"} for s in TECH_EXTRA]
+    for kw in profile.get("keywords", []):
+        if kw.get("query", "").strip():
+            seeds.append({"type": "search", "wiki": kw.get("wiki", "en"), "query": kw["query"].strip(),
+                          "limit": int(kw.get("limit", 100)), "tag": "mine"})
+    by_wiki: dict[str, list[str]] = {}
+    for t in profile.get("topics", []):
+        if t.get("title", "").strip():
+            by_wiki.setdefault(t.get("wiki", "en"), []).append(t["title"].strip())
+    for wiki, titles in by_wiki.items():
+        seeds.append({"type": "topics", "wiki": wiki, "titles": titles, "tag": "mine"})
+    return seeds
+
+
+def _toml_str(v) -> str:
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return str(v)
+    if isinstance(v, list):
+        return "[" + ", ".join(_toml_str(x) for x in v) + "]"
+    return '"' + str(v).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def save_sources(path: Path, profile: dict) -> None:
+    lines = ["# Written by the Gap Finder app. Delete this file to go back to the seeds in config.toml.", "",
+             "[profile]", f"themes = {_toml_str(profile.get('themes', []))}",
+             f"languages = {_toml_str(profile.get('languages', []))}", ""]
+    for kw in profile.get("keywords", []):
+        lines += ["[[profile.keywords]]", f"wiki = {_toml_str(kw['wiki'])}", f"query = {_toml_str(kw['query'])}", ""]
+    for t in profile.get("topics", []):
+        lines += ["[[profile.topics]]", f"wiki = {_toml_str(t['wiki'])}", f"title = {_toml_str(t['title'])}", ""]
+    for sd in build_seeds(profile):
+        lines.append("[[seeds]]")
+        lines += [f"{k} = {_toml_str(v)}" for k, v in sd.items()]
+        lines.append("")
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def load_sources(path: Path) -> dict | None:
+    """The saved profile and its seeds, or None if there is no sources.toml."""
+    if not path.exists():
+        return None
+    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    prof = data.get("profile", {})
+    return {"themes": prof.get("themes", []), "languages": prof.get("languages", []),
+            "keywords": prof.get("keywords", []), "topics": prof.get("topics", []),
+            "seeds": data.get("seeds", [])}
+
+
+def apply_sources(cfg: dict, cfg_path: Path) -> dict:
+    src = load_sources(cfg_path.with_name("sources.toml"))
+    if src is not None and src["seeds"]:
+        log(f"Using your sources from sources.toml ({len(src['seeds'])} seeds)")
+        return {**cfg, "seeds": src["seeds"]}
+    return cfg
+
+
 def collect_seeds(http: Http, cfg: dict) -> list[tuple[str, str, str, bool]]:
     out = []
     for seed in cfg.get("seeds", []):
@@ -706,7 +809,7 @@ def main() -> None:
     args = ap.parse_args()
 
     cfg_path = Path(args.config)
-    cfg = tomllib.loads(cfg_path.read_text(encoding="utf-8"))
+    cfg = apply_sources(tomllib.loads(cfg_path.read_text(encoding="utf-8")), cfg_path)
     cache = Cache(cfg_path.with_name("gapfinder_cache.sqlite"))
     g = cfg.get("general", {})
     http = Http(cache, g.get("user_agent", "GapFinder/0.1"), float(g.get("requests_per_second", 4)))

@@ -43,6 +43,7 @@ BUNDLE = Path(getattr(sys, "_MEIPASS", HOME))
 CONFIG = HOME / "config.toml"
 ENV_FILE = HOME / ".env"
 STARS_FILE = HOME / "starred.txt"
+SOURCES = HOME / "sources.toml"
 DAILY_QUOTA = 10_000
 UNITS_PER_TOPIC = 101
 
@@ -157,6 +158,7 @@ class App(tk.Tk):
         self.container.pack(fill="both", expand=True)
         self.home = self.build_home()
         self.listpage = self.build_list()
+        self.srcpage = self.build_sources()
         self.refresh_home()
         self.show(self.home)
         self.after(120, self.pump)
@@ -257,6 +259,14 @@ class App(tk.Tk):
         self.quota_bar = ttk.Progressbar(q, maximum=DAILY_QUOTA)
         self.quota_bar.pack(fill="x", pady=(6, 0))
 
+        # what to look for
+        src = ttk.Frame(card)
+        src.pack(fill="x", pady=(18, 0))
+        self.L(src, text="Looking for").pack(side="left")
+        ttk.Button(src, text="Change", command=self.open_sources).pack(side="right")
+        self.src_lbl = self.L(src, text="", style="Muted.TLabel", wraplength=330, justify="right")
+        self.src_lbl.pack(side="right", padx=(0, 10))
+
         # buttons
         btns = ttk.Frame(card)
         btns.pack(pady=(30, 0))
@@ -282,15 +292,6 @@ class App(tk.Tk):
         self.demand_only = tk.BooleanVar(value=False)
         ttk.Checkbutton(self.opts, text="Demand only (uses no YouTube quota)",
                         variable=self.demand_only).pack(anchor="w")
-        self.L(self.opts, text="Topic groups to scan (none ticked = all):", style="Muted.TLabel").pack(
-            anchor="w", pady=(8, 2))
-        grp = ttk.Frame(self.opts)
-        grp.pack(anchor="w")
-        self.tag_vars: dict[str, tk.BooleanVar] = {}
-        for tag in sorted({s.get("tag", "") for s in self.cfg.get("seeds", []) if s.get("tag")}):
-            v = tk.BooleanVar(value=False)
-            ttk.Checkbutton(grp, text=tag, variable=v).pack(side="left", padx=(0, 10))
-            self.tag_vars[tag] = v
         links = ttk.Frame(self.opts)
         links.pack(anchor="w", pady=(10, 0))
         ttk.Button(links, text="Edit settings (config.toml)", style="Toolbutton",
@@ -327,6 +328,7 @@ class App(tk.Tk):
             w.pack_forget()
         (self.key_saved if read_key() else self.key_edit).pack(fill="x")
         self.show_quota(self.quota_used())
+        self.src_lbl.config(text=self.sources_summary())
         has_results = bool(self.result_files())
         self.list_btn.state(["!disabled"] if has_results else ["disabled"])
         if not self.scanning:
@@ -373,7 +375,7 @@ class App(tk.Tk):
         self.prog_box.pack(pady=(22, 0), before=self.status_lbl)
         self.prog_lbl.config(text="Starting…")
         self.status_lbl.config(text="This takes a few minutes. You can leave the window open.")
-        tags = ",".join(t for t, v in self.tag_vars.items() if v.get())
+        tags = ""
         args = Namespace(cmd="scan", no_youtube=self.demand_only.get() or not key, out=str(HOME / "results.csv"),
                          tags=tags)
         threading.Thread(target=self.run_scan, args=(args, key), daemon=True).start()
@@ -385,7 +387,7 @@ class App(tk.Tk):
         try:
             if key:
                 os.environ["YOUTUBE_API_KEY"] = key
-            cfg = load_config()
+            cfg = gf.apply_sources(load_config(), CONFIG)
             cache = gf.Cache(HOME / "gapfinder_cache.sqlite")
             g = cfg.get("general", {})
             http = gf.Http(cache, g.get("user_agent", "GapFinder/0.1"), float(g.get("requests_per_second", 4)))
@@ -474,6 +476,145 @@ class App(tk.Tk):
         t.pack(fill="both", expand=True)
         t.insert("1.0", "\n".join(self.log_lines) or "No scan has run in this session yet.")
         t.config(state="disabled")
+
+    # ---------------- sources screen
+
+    def current_profile(self) -> dict:
+        src = gf.load_sources(SOURCES)
+        if src:
+            return src
+        return {"themes": ["scandals", "collapses"], "languages": ["en"], "keywords": [], "topics": []}
+
+    def sources_summary(self) -> str:
+        src = gf.load_sources(SOURCES)
+        if not src:
+            n = len(self.cfg.get("seeds", []))
+            return f"the default list in config.toml ({n} sources)"
+        themes = [gf.THEMES[t][0] for t in src["themes"] if t in gf.THEMES]
+        if src["keywords"] or src["topics"]:
+            themes.append("your own keywords")
+        langs = [gf.LANGUAGES[w] for w in src["languages"] if w in gf.LANGUAGES]
+        return f"{', '.join(themes) or 'nothing yet'} · in {', '.join(langs) or 'no language'}"
+
+    def build_sources(self):
+        page = ttk.Frame(self.container, padding=(24, 16, 24, 16))
+        bar = ttk.Frame(page)
+        bar.pack(fill="x")
+        ttk.Button(bar, text="←  Back", command=self.go_home).pack(side="left")
+        self.L(bar, text="What should Gap Finder look for?", style="H2.TLabel").pack(side="left", padx=(16, 0))
+
+        cols = ttk.Frame(page)
+        cols.pack(fill="x", pady=(18, 0))
+        left = ttk.Frame(cols)
+        left.pack(side="left", fill="both", expand=True)
+        right = ttk.Frame(cols)
+        right.pack(side="left", fill="y", padx=(30, 0))
+
+        self.L(left, text="Kinds of story").pack(anchor="w")
+        self.theme_vars = {}
+        for key, (label, desc, _) in gf.THEMES.items():
+            row = ttk.Frame(left)
+            row.pack(anchor="w", pady=2)
+            v = tk.BooleanVar()
+            ttk.Checkbutton(row, text=label, variable=v, width=20).pack(side="left")
+            self.L(row, text=desc, style="Small.TLabel").pack(side="left")
+            self.theme_vars[key] = v
+
+        self.L(right, text="Search these Wikipedias").pack(anchor="w")
+        self.lang_vars = {}
+        for code, name in gf.LANGUAGES.items():
+            v = tk.BooleanVar()
+            ttk.Checkbutton(right, text=f"{name}  ({code})", variable=v).pack(anchor="w", pady=2)
+            self.lang_vars[code] = v
+
+        own = ttk.Frame(page)
+        own.pack(fill="both", expand=True, pady=(18, 0))
+        own.columnconfigure(0, weight=1)
+        own.columnconfigure(1, weight=1)
+        self.kw_list = self.item_box(own, 0, "Your own keywords",
+                                     "Any word or phrase, searched on that Wikipedia (e.g. caso Parmalat)")
+        self.tp_list = self.item_box(own, 1, "Specific topics",
+                                     "Exact Wikipedia page titles you want checked (e.g. Felice Riva)")
+
+        bottom = ttk.Frame(page)
+        bottom.pack(fill="x", pady=(14, 0))
+        ttk.Button(bottom, text="Save", style="Accent.TButton", command=self.save_sources).pack(side="right")
+        self.reset_btn = ttk.Button(bottom, text="Use the default list (config.toml)", command=self.reset_sources)
+        self.reset_btn.pack(side="right", padx=8)
+        self.L(bottom, text="Every kind × language adds about 100 Wikipedia pages. YouTube is checked for the most "
+                            "promising 80 per scan.", style="Small.TLabel", wraplength=520,
+               justify="left").pack(side="left")
+        return page
+
+    def item_box(self, parent, col, title, hint):
+        box = ttk.Frame(parent)
+        box.grid(row=0, column=col, sticky="nsew", padx=(0, 16) if col == 0 else (16, 0))
+        self.L(box, text=title).pack(anchor="w")
+        self.L(box, text=hint, style="Small.TLabel").pack(anchor="w", pady=(0, 6))
+        row = ttk.Frame(box)
+        row.pack(fill="x")
+        var = tk.StringVar()
+        ent = ttk.Entry(row, textvariable=var)
+        ent.pack(side="left", fill="x", expand=True)
+        lang = tk.StringVar(value="en")
+        ttk.Combobox(row, textvariable=lang, values=list(gf.LANGUAGES), state="readonly", width=4).pack(
+            side="left", padx=6)
+        lb = tk.Listbox(box, height=5, bg=PANEL, fg=FG, selectbackground=SELECT, relief="flat",
+                        highlightthickness=0, font=(self.ff, 10), activestyle="none")
+
+        def add(*_):
+            text = var.get().strip()
+            if text:
+                lb.insert("end", f"[{lang.get()}] {text}")
+                var.set("")
+
+        ttk.Button(row, text="Add", command=add).pack(side="left")
+        ent.bind("<Return>", add)
+        lb.pack(fill="both", expand=True, pady=(6, 0))
+        ttk.Button(box, text="Remove selected", style="Toolbutton",
+                   command=lambda: [lb.delete(i) for i in reversed(lb.curselection())]).pack(anchor="e")
+        return lb
+
+    @staticmethod
+    def list_items(lb):
+        out = []
+        for line in lb.get(0, "end"):
+            m = re.match(r"\[(\w+)\] (.*)", line)
+            if m:
+                out.append((m.group(1), m.group(2)))
+        return out
+
+    def open_sources(self):
+        prof = self.current_profile()
+        for k, v in self.theme_vars.items():
+            v.set(k in prof["themes"])
+        for k, v in self.lang_vars.items():
+            v.set(k in prof["languages"])
+        self.kw_list.delete(0, "end")
+        for kw in prof["keywords"]:
+            self.kw_list.insert("end", f"[{kw['wiki']}] {kw['query']}")
+        self.tp_list.delete(0, "end")
+        for t in prof["topics"]:
+            self.tp_list.insert("end", f"[{t['wiki']}] {t['title']}")
+        self.reset_btn.state(["!disabled"] if SOURCES.exists() else ["disabled"])
+        self.show(self.srcpage)
+
+    def save_sources(self):
+        prof = {"themes": [k for k, v in self.theme_vars.items() if v.get()],
+                "languages": [k for k, v in self.lang_vars.items() if v.get()],
+                "keywords": [{"wiki": w, "query": q} for w, q in self.list_items(self.kw_list)],
+                "topics": [{"wiki": w, "title": t} for w, t in self.list_items(self.tp_list)]}
+        if not gf.build_seeds(prof):
+            messagebox.showinfo("Gap Finder", "Pick at least one kind of story and one Wikipedia,\n"
+                                              "or add your own keywords or topics.")
+            return
+        gf.save_sources(SOURCES, prof)
+        self.go_home()
+
+    def reset_sources(self):
+        if SOURCES.exists() and messagebox.askyesno("Gap Finder", "Go back to the default list in config.toml?"):
+            SOURCES.unlink()
+            self.go_home()
 
     # ---------------- list screen
 

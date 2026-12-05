@@ -158,3 +158,24 @@ def test_manual_topics_skip_demand_filter(workdir, monkeypatch):
     (workdir / "config.toml").write_text(cfg, encoding="utf-8")
     rows = run(workdir, monkeypatch, "--tags", "pick")   # Mariner 1 has only 1,500 views/yr in the fakes
     assert [r["en_title"] for r in rows] == ["Mariner 1"]
+
+
+def test_build_seeds_from_profile():
+    prof = {"themes": ["scandals", "tech"], "languages": ["en", "it"],
+            "keywords": [{"wiki": "es", "query": "caso Nóos"}], "topics": [{"wiki": "it", "title": "Felice Riva"}]}
+    seeds = gf.build_seeds(prof)
+    queries = {(s["wiki"], s.get("query")) for s in seeds if s["type"] == "search"}
+    assert ("en", "intitle:scandal") in queries and ("it", "intitle:scandalo") in queries
+    assert ("es", "caso Nóos") in queries
+    assert any(s["type"] == "category" and s["tag"] == "tech" for s in seeds)
+    assert {"type": "topics", "wiki": "it", "titles": ["Felice Riva"], "tag": "mine"} in seeds
+
+
+def test_sources_file_roundtrip_and_override(tmp_path):
+    prof = {"themes": ["fraud"], "languages": ["tr"], "keywords": [{"wiki": "en", "query": 'say "hi"'}], "topics": []}
+    gf.save_sources(tmp_path / "sources.toml", prof)
+    back = gf.load_sources(tmp_path / "sources.toml")
+    assert back["themes"] == ["fraud"] and back["keywords"][0]["query"] == 'say "hi"'
+    cfg = gf.apply_sources({"seeds": [{"type": "topics"}]}, tmp_path / "config.toml")
+    assert len(cfg["seeds"]) == 2
+    assert gf.apply_sources({"seeds": [1]}, tmp_path / "other" / "config.toml") == {"seeds": [1]}
