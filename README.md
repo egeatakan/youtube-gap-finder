@@ -111,7 +111,9 @@ git-ignored `.env`), see today's quota, press **Start scan** and browse the resu
   buttons to open the Wikipedia page or the strongest competing video.
 - **What to look for:** pick kinds of story (scandals, company collapses, fraud, corruption, disasters,
   tech failures) and which Wikipedias to search (English, Turkish, Italian, German, French, Spanish), and type
-  your own topics like YouTube tags (Enter or comma adds one). The choice is saved in `sources.toml` and replaces the seeds in
+  your own topics like YouTube tags (Enter or comma adds one). A topic is searched on every chosen
+  language, or only on one if you pick it next to the box (`it:crac`); a pasted Wikipedia link adds exactly
+  that page or category. The choice is saved in `sources.toml` and replaces the seeds in
   `config.toml`; delete it (or press "Use the default list") to go back.
 - **★** adds a topic to your shortlist (saved in `starred.txt`); "Export…" saves the list as CSV.
 

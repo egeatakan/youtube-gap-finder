@@ -34,7 +34,7 @@ import tomllib
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import requests
@@ -493,11 +493,44 @@ THEMES = {  # theme -> (label, description, {wiki: search query})
         "en": "software bug outage", "de": "Softwarefehler", "fr": "bogue informatique", "it": "bug software",
         "es": "error de software", "tr": "yazılım hatası"}),
 }
+DEFUNCT = {  # language chosen -> English Wikipedia categories of companies from those countries
+    "tr": ["Turkey"], "it": ["Italy"], "es": ["Spain", "Argentina", "Mexico"], "de": ["Germany", "Austria"],
+    "fr": ["France", "Belgium"], "en": [],
+}
+THEMES["defunct"] = ("Defunct companies", "Companies that no longer exist, by the countries of your languages", {})
+
 TECH_EXTRA = [  # well-known English pages for the tech theme
     {"type": "category", "wiki": "en", "title": "Category:Computer errors", "depth": 1},
     {"type": "category", "wiki": "en", "title": "Category:Software bugs", "depth": 1},
     {"type": "list_page", "wiki": "en", "title": "List of software bugs"},
 ]
+
+
+CATEGORY_PREFIX = {"category": "en", "kategori": "tr", "categoria": "it", "categoría": "es", "kategorie": "de",
+                   "catégorie": "fr"}
+
+
+def parse_tag(tag: str) -> dict:
+    """Understand what the user typed in the topic box.
+
+    - a Wikipedia link (page or category)        -> exactly that page / category on that wiki
+    - "it:crac"                                 -> search "crac" only on the Italian Wikipedia
+    - "Categoria:Aziende italiane"              -> that category (language from the prefix)
+    - anything else                             -> search it on every chosen Wikipedia
+    """
+    t = tag.strip()
+    m = re.match(r"https?://([a-z\-]+)\.(?:m\.)?wikipedia\.org/wiki/([^?#]+)", t)
+    if m:
+        wiki, title = m.group(1), unquote(m.group(2)).replace("_", " ")
+        ns = title.split(":", 1)[0].lower() if ":" in title else ""
+        return {"kind": "category" if ns in CATEGORY_PREFIX else "page", "wiki": wiki, "text": title}
+    m = re.match(r"([a-z]{2,3}):(.+)$", t)
+    wiki = None
+    if m and m.group(1) in LANGUAGES:
+        wiki, t = m.group(1), m.group(2).strip()
+    if ":" in t and t.split(":", 1)[0].lower() in CATEGORY_PREFIX:
+        return {"kind": "category", "wiki": wiki or CATEGORY_PREFIX[t.split(":", 1)[0].lower()], "text": t}
+    return {"kind": "search", "wiki": wiki, "text": t}
 
 
 def build_seeds(profile: dict) -> list[dict]:
@@ -511,17 +544,28 @@ def build_seeds(profile: dict) -> list[dict]:
             q = THEMES[theme][2].get(wiki)
             if q:
                 seeds.append({"type": "search", "wiki": wiki, "query": q, "limit": 100, "tag": theme})
+        if theme == "defunct":
+            seeds += [{"type": "category", "wiki": "en", "title": f"Category:Defunct companies of {c}", "depth": 1,
+                       "tag": "defunct"} for w in langs for c in DEFUNCT.get(w, [])]
         if theme == "tech" and "en" in langs:
             seeds += [{**s, "tag": "tech"} for s in TECH_EXTRA]
+    pages: dict[str, list[str]] = {}
     for kw in profile.get("keywords", []):
-        if isinstance(kw, str):  # a plain keyword is searched on every chosen Wikipedia
-            if kw.strip():
-                seeds += [{"type": "search", "wiki": w, "query": kw.strip(), "limit": 50, "tag": "mine"}
-                          for w in langs]
+        if isinstance(kw, str):
+            if not kw.strip():
+                continue
+            p = parse_tag(kw)
+            if p["kind"] == "page":
+                pages.setdefault(p["wiki"], []).append(p["text"])
+            elif p["kind"] == "category":
+                seeds.append({"type": "category", "wiki": p["wiki"], "title": p["text"], "depth": 1, "tag": "mine"})
+            else:  # a plain keyword is searched on every chosen Wikipedia, "it:..." only on that one
+                for w in ([p["wiki"]] if p["wiki"] else langs):
+                    seeds.append({"type": "search", "wiki": w, "query": p["text"], "limit": 50, "tag": "mine"})
         elif kw.get("query", "").strip():
             seeds.append({"type": "search", "wiki": kw.get("wiki", "en"), "query": kw["query"].strip(),
                           "limit": int(kw.get("limit", 100)), "tag": "mine"})
-    by_wiki: dict[str, list[str]] = {}
+    by_wiki: dict[str, list[str]] = pages
     for t in profile.get("topics", []):
         if t.get("title", "").strip():
             by_wiki.setdefault(t.get("wiki", "en"), []).append(t["title"].strip())

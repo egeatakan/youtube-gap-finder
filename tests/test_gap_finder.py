@@ -198,3 +198,32 @@ def test_contact_from_dotenv(tmp_path, monkeypatch):
     monkeypatch.delenv("GAPFINDER_CONTACT")
     monkeypatch.delenv("YOUTUBE_API_KEY", raising=False)
     assert gf.user_agent({"user_agent": "fallback"}) == "fallback"
+
+
+def test_defunct_companies_follow_the_chosen_languages():
+    seeds = gf.build_seeds({"themes": ["defunct"], "languages": ["tr", "it"], "keywords": [], "topics": []})
+    assert [s["title"] for s in seeds] == ["Category:Defunct companies of Turkey", "Category:Defunct companies of Italy"]
+    assert all(s["type"] == "category" and s["wiki"] == "en" for s in seeds)
+
+
+@pytest.mark.parametrize("tag,expected", [
+    ("Parmalat", {"kind": "search", "wiki": None, "text": "Parmalat"}),
+    ("it:crac", {"kind": "search", "wiki": "it", "text": "crac"}),
+    ("Categoria:Aziende italiane fallite", {"kind": "category", "wiki": "it", "text": "Categoria:Aziende italiane fallite"}),
+    ("https://tr.wikipedia.org/wiki/Kategori:T%C3%BCrkiye%27de_bat%C4%B1k_bankalar",
+     {"kind": "category", "wiki": "tr", "text": "Kategori:Türkiye'de batık bankalar"}),
+    ("https://it.m.wikipedia.org/wiki/Felice_Riva", {"kind": "page", "wiki": "it", "text": "Felice Riva"}),
+])
+def test_parse_tag(tag, expected):
+    assert gf.parse_tag(tag) == expected
+
+
+def test_tags_become_the_right_seeds():
+    prof = {"themes": [], "languages": ["en", "it"], "topics": [],
+            "keywords": ["Parmalat", "it:crac", "https://it.wikipedia.org/wiki/Felice_Riva", "Categoria:Truffe"]}
+    seeds = gf.build_seeds(prof)
+    assert {"type": "search", "wiki": "it", "query": "crac", "limit": 50, "tag": "mine"} in seeds
+    assert not any(s.get("query") == "crac" and s["wiki"] == "en" for s in seeds)
+    assert {"type": "topics", "wiki": "it", "titles": ["Felice Riva"], "tag": "mine"} in seeds
+    assert any(s["type"] == "category" and s["title"] == "Categoria:Truffe" and s["wiki"] == "it" for s in seeds)
+    assert sum(1 for s in seeds if s.get("query") == "Parmalat") == 2

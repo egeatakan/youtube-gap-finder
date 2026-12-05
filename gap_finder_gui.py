@@ -22,7 +22,7 @@ from pathlib import Path
 from PySide6.QtCore import (QAbstractTableModel, QModelIndex, QObject, QPoint, QRect, QSize,
                             QSortFilterProxyModel, Qt, QThread, QTimer, Signal)
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPainter, QPixmap
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QFileDialog, QFrame,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFrame,
                                QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLayout, QLineEdit, QMainWindow,
                                QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy,
                                QStackedWidget, QStyle, QTableView, QVBoxLayout, QWidget, QWidgetItem)
@@ -113,6 +113,11 @@ QScrollBar:horizontal {{ height: 0; }}
 QPlainTextEdit {{ background: {SIDEBAR}; border: 1px solid {BORDER}; border-radius: 10px;
                   font-family: Consolas, monospace; font-size: 9pt; }}
 QScrollArea {{ background: transparent; border: none; }}
+QComboBox {{ background: {SURFACE_2}; border: 1px solid {BORDER}; border-radius: 9px; padding: 7px 10px; }}
+QComboBox:hover {{ border-color: {ACCENT}; }}
+QComboBox::drop-down {{ border: none; width: 22px; }}
+QComboBox QAbstractItemView {{ background: {SURFACE_2}; border: 1px solid {BORDER}; selection-background-color: {ACCENT};
+                               outline: 0; padding: 4px; }}
 QMessageBox {{ background: {SURFACE}; }}
 """
 
@@ -277,9 +282,10 @@ class TagInput(QFrame):
     """YouTube-style tag box: type, press Enter or comma, and the text becomes a chip."""
     changed = Signal()
 
-    def __init__(self, placeholder):
+    def __init__(self, placeholder, prefix=lambda: ""):
         super().__init__()
         self.setObjectName("tagbox")
+        self.prefix = prefix
         self.tags: list[str] = []
         self.flow = FlowLayout(self, spacing=6)
         self.flow.setContentsMargins(8, 6, 8, 6)
@@ -312,12 +318,28 @@ class TagInput(QFrame):
     def on_text(self, t):
         if "," in t or ";" in t:
             for part in re.split(r"[,;]", t):
+                part = part.strip()
+                if part and not part.startswith("http") and not re.match(r"[a-z]{2,3}:", part):
+                    part = self.prefix() + part
                 self.add(part)
             self.edit.clear()
 
     def commit(self):
-        self.add(self.edit.text())
+        text = self.edit.text().strip()
+        if text and not text.startswith("http") and not re.match(r"[a-z]{2,3}:", text):
+            text = self.prefix() + text
+        self.add(text)
         self.edit.clear()
+
+    @staticmethod
+    def display(tag):
+        p = gf.parse_tag(tag)
+        lang = f"  · {p['wiki'].upper()}" if p["wiki"] else ""
+        if p["kind"] == "category":
+            return f"▤ {p['text'].split(':', 1)[1]}{lang}"
+        if p["kind"] == "page":
+            return f"↗ {p['text']}{lang}"
+        return p["text"] + lang
 
     def add(self, text):
         text = text.strip()
@@ -330,7 +352,9 @@ class TagInput(QFrame):
         h = QHBoxLayout(chip)
         h.setContentsMargins(12, 3, 6, 3)
         h.setSpacing(4)
-        h.addWidget(QLabel(text))
+        lb = QLabel(self.display(text))
+        lb.setToolTip(text)
+        h.addWidget(lb)
         x = button("×", "tagx", lambda: self.remove(text))
         h.addWidget(x)
         self.flow.insertWidget(self.flow.count() - 1, chip)
@@ -724,7 +748,7 @@ class Main(QMainWindow):
         if not src:
             return f"The default list from config.toml ({len(self.cfg.get('seeds', []))} sources)"
         kinds = [gf.THEMES[t][0] for t in src["themes"] if t in gf.THEMES]
-        words = [k for k in src["keywords"] if isinstance(k, str)]
+        words = [TagInput.display(k) for k in src["keywords"] if isinstance(k, str)]
         langs = [gf.LANGUAGES[w] for w in src["languages"] if w in gf.LANGUAGES]
         what = ", ".join(kinds + words) or "nothing yet"
         return f"{what}  ·  in {', '.join(langs) or 'no language'}"
@@ -732,13 +756,22 @@ class Main(QMainWindow):
     def build_search(self):
         w, lay = page()
         lay.addWidget(label("What should Gap Finder look for?", "h2"))
-        lay.addWidget(label("Type subjects and press Enter (or a comma). They are searched on every language "
-                            "you pick below.", "muted", True))
+        lay.addWidget(label("Type a topic and press Enter (or a comma). Pick a language next to the box to search "
+                            "only that Wikipedia, or leave it on All.", "muted", True))
 
         box, bl = card()
         bl.addWidget(label("Topics"))
-        self.tag_in = TagInput("e.g. Parmalat, ponzi scheme, train crash")
-        bl.addWidget(self.tag_in)
+        trow = QHBoxLayout()
+        self.tag_lang = QComboBox()
+        self.tag_lang.addItem("All languages", "")
+        for code, name in gf.LANGUAGES.items():
+            self.tag_lang.addItem(f"Only {name}", code + ":")
+        self.tag_in = TagInput("e.g. Parmalat, ponzi scheme, train crash", lambda: self.tag_lang.currentData())
+        trow.addWidget(self.tag_in, 1)
+        trow.addWidget(self.tag_lang, 0, Qt.AlignTop)
+        bl.addLayout(trow)
+        bl.addWidget(label("Tip: paste a Wikipedia link, to a page or to a category (e.g. it.wikipedia.org/wiki/"
+                           "Categoria:…), to add exactly that.", "small", True))
         bl.addSpacing(6)
         bl.addWidget(label("Ready-made topics (translated for each language)", "small"))
         flow_w = QWidget()
