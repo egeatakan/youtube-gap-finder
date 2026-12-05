@@ -46,9 +46,16 @@ STARS_FILE = HOME / "starred.txt"
 DAILY_QUOTA = 10_000
 UNITS_PER_TOPIC = 101
 
-ACCENT = "#c2410c"   # warm orange, matches the channel
-GOOD_BG = "#e8f5e9"
-MUTED = "#6b7280"
+# navy theme
+BG = "#0f1b33"        # window
+PANEL = "#15264a"     # table rows
+PANEL_ALT = "#122243"
+FG = "#e6ebf5"
+MUTED = "#93a3c0"
+GOOD_BG = "#173f3a"   # score 4+ rows: dark teal
+SELECT = "#2b4f8f"
+OK_FG = "#5eead4"
+WARN_FG = "#fbbf24"
 
 COLUMNS = [  # key, heading, width, anchor, stretch
     ("star", "★", 36, "center", False),
@@ -163,17 +170,32 @@ class App(tk.Tk):
         self.ff_display = next((f for f in ("Segoe UI Variable Display", "Segoe UI Semibold", "Inter Display",
                                             "Inter") if f in fams), self.ff)
         if sv_ttk:
-            sv_ttk.set_theme("light")
+            sv_ttk.set_theme("dark")
         else:
             ttk.Style(self).theme_use("clam")
         s = ttk.Style(self)
         base = (self.ff, 10)
+        self.configure(bg=BG)
         for w in ("TLabel", "TButton", "TCheckbutton", "TEntry", "TCombobox"):
             s.configure(w, font=base)
+        for w in ("TFrame", "TLabel", "TCheckbutton"):
+            s.configure(w, background=BG)
+        s.configure("TLabel", foreground=FG)
+        s.configure("TCheckbutton", foreground=FG)
+        s.map("TCheckbutton", background=[("active", BG)])
+        s.configure("Toolbutton", background=BG, foreground=FG)
+        s.configure("Treeview", background=PANEL, fieldbackground=PANEL, foreground=FG, borderwidth=0)
+        s.map("Treeview", background=[("selected", SELECT)], foreground=[("selected", "#ffffff")])
         s.configure("Title.TLabel", font=(self.ff_display, 26, "bold"))
         s.configure("H2.TLabel", font=(self.ff_display, 15, "bold"))
         s.configure("Muted.TLabel", foreground=MUTED, font=(self.ff, 10))
         s.configure("Small.TLabel", foreground=MUTED, font=(self.ff, 9))
+        s.configure("Ok.TLabel", foreground=OK_FG, font=(self.ff, 10))
+        s.configure("Warn.TLabel", foreground=WARN_FG, font=(self.ff, 10))
+        for name, fg in [("Title.TLabel", FG), ("H2.TLabel", FG), ("Muted.TLabel", MUTED), ("Small.TLabel", MUTED),
+                         ("Ok.TLabel", OK_FG), ("Warn.TLabel", WARN_FG)]:
+            s.configure(name, background=BG, foreground=fg)
+            s.map(name, foreground=[("!disabled", fg)], background=[("!disabled", BG)])
         s.configure("Big.Accent.TButton", font=(self.ff, 13, "bold"), padding=(28, 12))
         s.configure("Accent.TButton", font=(self.ff, 10, "bold"))
         s.configure("Treeview", rowheight=32, font=(self.ff, 10))
@@ -181,6 +203,14 @@ class App(tk.Tk):
         s.configure("Card.TFrame", relief="flat")
         s.configure("Quota.Horizontal.TProgressbar", thickness=6)
         s.configure("Scan.Horizontal.TProgressbar", thickness=8)
+
+    def L(self, parent, text="", style="TLabel", **kw):
+        """Label with explicit colours (the dark theme ignores colours set on derived styles)."""
+        fg, font = {"TLabel": (FG, (self.ff, 10)), "Title.TLabel": (FG, (self.ff_display, 26, "bold")),
+                    "H2.TLabel": (FG, (self.ff_display, 15, "bold")), "Muted.TLabel": (MUTED, (self.ff, 10)),
+                    "Small.TLabel": (MUTED, (self.ff, 9)), "Ok.TLabel": (OK_FG, (self.ff, 10)),
+                    "Warn.TLabel": (WARN_FG, (self.ff, 10))}[style]
+        return ttk.Label(parent, text=text, background=BG, foreground=fg, font=font, **kw)
 
     def show(self, page):
         for child in self.container.winfo_children():
@@ -194,8 +224,8 @@ class App(tk.Tk):
         card = ttk.Frame(page, padding=36)
         card.place(relx=0.5, rely=0.47, anchor="center")
 
-        ttk.Label(card, text="Gap Finder", style="Title.TLabel").pack()
-        ttk.Label(card, text="Finds documentary topics people look up on Wikipedia\n"
+        self.L(card, text="Gap Finder", style="Title.TLabel").pack()
+        self.L(card, text="Finds documentary topics people look up on Wikipedia\n"
                              "but that almost nobody covers on YouTube.",
                   style="Muted.TLabel", justify="center").pack(pady=(4, 24))
 
@@ -204,16 +234,16 @@ class App(tk.Tk):
         self.key_box = ttk.Frame(card)
         self.key_box.pack(fill="x")
         self.key_saved = ttk.Frame(self.key_box)
-        ttk.Label(self.key_saved, text="✓  YouTube API key saved", foreground="#15803d").pack(side="left")
+        self.L(self.key_saved, text="✓  YouTube API key saved", style="Ok.TLabel").pack(side="left")
         ttk.Button(self.key_saved, text="Change", command=self.edit_key).pack(side="right")
         self.key_edit = ttk.Frame(self.key_box)
-        ttk.Label(self.key_edit, text="YouTube API key").pack(anchor="w")
+        self.L(self.key_edit, text="YouTube API key").pack(anchor="w")
         row = ttk.Frame(self.key_edit)
         row.pack(fill="x", pady=(4, 0))
         self.key_entry = ttk.Entry(row, textvariable=self.key_var, show="•", width=40)
         self.key_entry.pack(side="left", fill="x", expand=True)
         ttk.Button(row, text="Save", style="Accent.TButton", command=self.save_key).pack(side="left", padx=(8, 0))
-        ttk.Label(self.key_edit, text="Free: Google Cloud → YouTube Data API v3 → Credentials → API key",
+        self.L(self.key_edit, text="Free: Google Cloud → YouTube Data API v3 → Credentials → API key",
                   style="Small.TLabel").pack(anchor="w", pady=(4, 0))
 
         # quota
@@ -221,10 +251,10 @@ class App(tk.Tk):
         q.pack(fill="x", pady=(22, 0))
         top = ttk.Frame(q)
         top.pack(fill="x")
-        ttk.Label(top, text="Today's quota").pack(side="left")
-        self.quota_lbl = ttk.Label(top, text="", style="Muted.TLabel")
+        self.L(top, text="Today's quota").pack(side="left")
+        self.quota_lbl = self.L(top, text="", style="Muted.TLabel")
         self.quota_lbl.pack(side="right")
-        self.quota_bar = ttk.Progressbar(q, maximum=DAILY_QUOTA, style="Quota.Horizontal.TProgressbar")
+        self.quota_bar = ttk.Progressbar(q, maximum=DAILY_QUOTA)
         self.quota_bar.pack(fill="x", pady=(6, 0))
 
         # buttons
@@ -237,12 +267,11 @@ class App(tk.Tk):
 
         # progress (hidden until a scan runs)
         self.prog_box = ttk.Frame(card)
-        self.prog_bar = ttk.Progressbar(self.prog_box, maximum=1000, style="Scan.Horizontal.TProgressbar",
-                                        length=420)
+        self.prog_bar = ttk.Progressbar(self.prog_box, maximum=1000, length=420)
         self.prog_bar.pack(fill="x")
-        self.prog_lbl = ttk.Label(self.prog_box, text="", style="Muted.TLabel")
+        self.prog_lbl = self.L(self.prog_box, text="", style="Muted.TLabel")
         self.prog_lbl.pack(pady=(6, 0))
-        self.status_lbl = ttk.Label(card, text="", style="Muted.TLabel", justify="center")
+        self.status_lbl = self.L(card, text="", style="Muted.TLabel", justify="center")
         self.status_lbl.pack(pady=(14, 0))
 
         # options, tucked away
@@ -253,7 +282,7 @@ class App(tk.Tk):
         self.demand_only = tk.BooleanVar(value=False)
         ttk.Checkbutton(self.opts, text="Demand only (uses no YouTube quota)",
                         variable=self.demand_only).pack(anchor="w")
-        ttk.Label(self.opts, text="Topic groups to scan (none ticked = all):", style="Muted.TLabel").pack(
+        self.L(self.opts, text="Topic groups to scan (none ticked = all):", style="Muted.TLabel").pack(
             anchor="w", pady=(8, 2))
         grp = ttk.Frame(self.opts)
         grp.pack(anchor="w")
@@ -279,17 +308,25 @@ class App(tk.Tk):
             self.opt_toggle.config(text="Options ▴")
         self.opts_open.set(not self.opts_open.get())
 
+    def quota_used(self) -> int:
+        try:
+            return gf.Cache(HOME / "gapfinder_cache.sqlite").units_today()
+        except Exception:
+            return 0
+
+    def show_quota(self, used: int):
+        left = max(0, DAILY_QUOTA - used) // UNITS_PER_TOPIC
+        self.quota_bar["value"] = min(used, DAILY_QUOTA)
+        if left == 0:
+            self.quota_lbl.config(text="used up for today · resets 09:00 (Italy)", foreground=WARN_FG)
+        else:
+            self.quota_lbl.config(text=f"about {left} topics left · resets 09:00 (Italy)", foreground=MUTED)
+
     def refresh_home(self):
         for w in (self.key_saved, self.key_edit):
             w.pack_forget()
         (self.key_saved if read_key() else self.key_edit).pack(fill="x")
-        try:
-            used = gf.Cache(HOME / "gapfinder_cache.sqlite").units_today()
-        except Exception:
-            used = 0
-        left = max(0, DAILY_QUOTA - used)
-        self.quota_bar["value"] = min(used, DAILY_QUOTA)
-        self.quota_lbl.config(text=f"about {left // UNITS_PER_TOPIC} topics left · resets 09:00 (Italy)")
+        self.show_quota(self.quota_used())
         has_results = bool(self.result_files())
         self.list_btn.state(["!disabled"] if has_results else ["disabled"])
         if not self.scanning:
@@ -318,6 +355,14 @@ class App(tk.Tk):
                                               "(Or open Options and tick 'Demand only'.)")
             self.edit_key()
             return
+        no_yt = self.demand_only.get() or not key
+        if not no_yt and DAILY_QUOTA - self.quota_used() < UNITS_PER_TOPIC:
+            if not messagebox.askyesno("Gap Finder", "Today's YouTube quota is used up (it resets at 09:00, "
+                                                     "Italian time).\n\nScan anyway? New topics will only get "
+                                                     "Wikipedia numbers; topics checked before keep their "
+                                                     "YouTube results."):
+                return
+        self.quota_hit = False
         self.scanning = True
         self.progress = 0.0
         self.log_lines = []
@@ -355,6 +400,13 @@ class App(tk.Tk):
     def read_progress(self, line: str):
         """Turn the scanner's log lines into a progress fraction and a friendly status."""
         s = line.strip()
+        q = re.search(r"quota (?:used )?today:? (\d+)", s)
+        if q:
+            self.show_quota(int(q.group(1)))
+        if "quota exhausted" in s or "daily_unit_budget reached" in s:
+            self.quota_hit = True
+            self.show_quota(DAILY_QUOTA)
+            self.prog_lbl.config(text="Today's YouTube quota ran out, finishing with saved results…")
         m = re.match(r"(\d)/4 (.*)", s)
         if m:
             step = int(m.group(1))
@@ -382,6 +434,12 @@ class App(tk.Tk):
         if ok:
             self.status_lbl.config(text="Done.")
             self.open_list(select="results.csv")
+            if getattr(self, "quota_hit", False):
+                self.notice.config(text="Today's YouTube quota ran out during the scan. Topics checked before keep "
+                                        "their results; scan again after 09:00 (Italy) to check the rest.")
+                self.notice.pack(fill="x", pady=(10, 0), after=self.filter_bar)
+            else:
+                self.notice.pack_forget()
         else:
             self.status_lbl.config(text="The scan stopped with an error.")
             self.show_log()
@@ -397,6 +455,10 @@ class App(tk.Tk):
                 if self.scanning:
                     self.read_progress(ln)
             self.prog_bar["value"] = int(self.progress * 1000)
+        if self.scanning:
+            self._tick = getattr(self, "_tick", 0) + 1
+            if self._tick % 16 == 0:  # about every 2 s
+                self.show_quota(self.quota_used())
         if self.scan_result is not None:
             ok, self.scan_result = self.scan_result, None
             self.scan_done(ok)
@@ -406,7 +468,9 @@ class App(tk.Tk):
         win = tk.Toplevel(self)
         win.title("Scan log")
         win.geometry("760x420")
-        t = tk.Text(win, wrap="none", font=("Consolas", 10), relief="flat", padx=10, pady=10)
+        win.configure(bg=BG)
+        t = tk.Text(win, wrap="none", font=("Consolas", 10), relief="flat", padx=10, pady=10, bg=BG, fg=FG,
+                    insertbackground=FG)
         t.pack(fill="both", expand=True)
         t.insert("1.0", "\n".join(self.log_lines) or "No scan has run in this session yet.")
         t.config(state="disabled")
@@ -419,8 +483,8 @@ class App(tk.Tk):
         bar = ttk.Frame(page)
         bar.pack(fill="x")
         ttk.Button(bar, text="←  Back", command=self.go_home).pack(side="left")
-        ttk.Label(bar, text="Topics", style="H2.TLabel").pack(side="left", padx=(16, 0))
-        self.count_lbl = ttk.Label(bar, text="", style="Muted.TLabel")
+        self.L(bar, text="Topics", style="H2.TLabel").pack(side="left", padx=(16, 0))
+        self.count_lbl = self.L(bar, text="", style="Muted.TLabel")
         self.count_lbl.pack(side="left", padx=(10, 0), pady=(4, 0))
         ttk.Button(bar, text="Export…", command=self.export).pack(side="right")
         self.file_var = tk.StringVar()
@@ -430,8 +494,10 @@ class App(tk.Tk):
 
         flt = ttk.Frame(page)
         flt.pack(fill="x", pady=(14, 10))
+        self.filter_bar = flt
+        self.notice = self.L(page, text="", style="Warn.TLabel", wraplength=900, justify="left")
         self.search_var = tk.StringVar()
-        ttk.Label(flt, text="Search").pack(side="left", padx=(0, 8))
+        self.L(flt, text="Search").pack(side="left", padx=(0, 8))
         ttk.Entry(flt, textvariable=self.search_var, width=28).pack(side="left")
         self.best_var = tk.BooleanVar(value=True)
         self.untold_var = tk.BooleanVar(value=False)
@@ -458,7 +524,7 @@ class App(tk.Tk):
         self.tree.pack(side="left", fill="both", expand=True)
         ys.pack(side="left", fill="y")
         self.tree.tag_configure("good", background=GOOD_BG)
-        self.tree.tag_configure("odd", background="#fafafa")
+        self.tree.tag_configure("odd", background=PANEL_ALT)
         self.tree.bind("<<TreeviewSelect>>", lambda e: self.show_detail())
         self.tree.bind("<Double-1>", lambda e: self.open_link("wiki_url"))
         self.tree.bind("<Button-1>", self.on_click)
@@ -468,14 +534,14 @@ class App(tk.Tk):
         d = ttk.Frame(body, padding=(18, 4, 0, 0), width=280)
         d.grid(row=0, column=1, sticky="ns")
         d.grid_propagate(False)
-        self.d_title = ttk.Label(d, text="", style="H2.TLabel", wraplength=260, justify="left")
+        self.d_title = self.L(d, text="", style="H2.TLabel", wraplength=260, justify="left")
         self.d_title.pack(anchor="w")
-        self.d_sub = ttk.Label(d, text="Select a topic to see details.", style="Muted.TLabel", wraplength=260,
+        self.d_sub = self.L(d, text="Select a topic to see details.", style="Muted.TLabel", wraplength=260,
                                justify="left")
         self.d_sub.pack(anchor="w", pady=(4, 14))
-        self.d_facts = ttk.Label(d, text="", wraplength=260, justify="left")
+        self.d_facts = self.L(d, text="", wraplength=260, justify="left")
         self.d_facts.pack(anchor="w")
-        self.d_comp = ttk.Label(d, text="", style="Muted.TLabel", wraplength=260, justify="left")
+        self.d_comp = self.L(d, text="", style="Muted.TLabel", wraplength=260, justify="left")
         self.d_comp.pack(anchor="w", pady=(10, 16))
         self.b_wiki = ttk.Button(d, text="Open Wikipedia page", style="Accent.TButton",
                                  command=lambda: self.open_link("wiki_url"))
@@ -484,7 +550,7 @@ class App(tk.Tk):
         for b in (self.b_wiki, self.b_video, self.b_star):
             b.pack(fill="x", pady=3)
             b.state(["disabled"])
-        ttk.Label(d, text="Score: higher is better.\n4+ is very promising, under 2 is crowded.\n"
+        self.L(d, text="Score: higher is better.\n4+ is very promising, under 2 is crowded.\n"
                           "Green rows: score 4+.", style="Small.TLabel", justify="left").pack(side="bottom",
                                                                                               anchor="w")
         return page
