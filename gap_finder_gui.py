@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import sys
+import time
 import tomllib
 import traceback
 import webbrowser
@@ -86,7 +87,7 @@ QPushButton#nav:hover {{ background: {SURFACE}; color: {TEXT}; }}
 QPushButton#nav:checked {{ background: {SURFACE_2}; color: {TEXT}; font-weight: 600; }}
 QPushButton#chip {{ background: {SURFACE_2}; border: 1px solid {BORDER}; border-radius: 15px; padding: 5px 14px; }}
 QPushButton#chip:hover {{ border-color: {ACCENT}; }}
-QPushButton#chip:checked {{ background: {ACCENT}; border-color: {ACCENT}; color: white; font-weight: 600; }}
+QPushButton#chip:checked {{ background: {ACCENT}; border-color: {ACCENT}; color: white; }}
 QFrame#tag {{ background: {ACCENT}; border-radius: 13px; }}
 QFrame#tag QLabel {{ color: white; font-weight: 600; }}
 QPushButton#tagx {{ background: transparent; border: none; color: white; padding: 0 2px; font-weight: 700; }}
@@ -530,6 +531,7 @@ class Main(QMainWindow):
         self.cfg = load_config()
         self.delim = self.cfg.get("general", {}).get("csv_delimiter", ";")
         self.max_searches = int(self.cfg.get("youtube", {}).get("max_searches_per_run", 80))
+        self.budget = int(self.cfg.get("youtube", {}).get("daily_unit_budget", DAILY_QUOTA))
         self.stars = self.load_stars()
         self.rows: list[dict] = []
         self.any_checked = False
@@ -618,7 +620,7 @@ class Main(QMainWindow):
         bl.addLayout(qrow)
         self.quota_bar = QProgressBar()
         self.quota_bar.setObjectName("quota")
-        self.quota_bar.setRange(0, DAILY_QUOTA)
+        self.quota_bar.setRange(0, self.budget)
         self.quota_bar.setTextVisible(False)
         self.quota_bar.setFixedHeight(8)
         bl.addWidget(self.quota_bar)
@@ -646,14 +648,26 @@ class Main(QMainWindow):
         self.status = label("", "muted", True)
         self.status.setAlignment(Qt.AlignHCenter)
         bl.addWidget(self.status)
+        self.eta_lbl = label("", "small")
+        self.eta_lbl.setAlignment(Qt.AlignHCenter)
+        self.eta_lbl.hide()
+        bl.addWidget(self.eta_lbl)
+        self.mini_log = QPlainTextEdit()
+        self.mini_log.setReadOnly(True)
+        self.mini_log.setFixedHeight(92)
+        self.mini_log.setMaximumBlockCount(300)
+        self.mini_log.hide()
+        bl.addWidget(self.mini_log)
+        self.tick = QTimer(self)
+        self.tick.timeout.connect(self.on_tick)
 
         lay.addWidget(box, alignment=Qt.AlignHCenter)
         lay.addStretch(2)
         return w
 
     def show_quota(self, used):
-        left = max(0, DAILY_QUOTA - used) // UNITS_PER_TOPIC
-        self.quota_bar.setValue(min(used, DAILY_QUOTA))
+        left = max(0, self.budget - used) // UNITS_PER_TOPIC
+        self.quota_bar.setValue(min(used, self.budget))
         out = left == 0
         self.quota_bar.setObjectName("quotaout" if out else "quota")
         self.quota_bar.style().unpolish(self.quota_bar)
@@ -677,19 +691,28 @@ class Main(QMainWindow):
         if self.thread:
             return
         key = read_key()
-        if key and DAILY_QUOTA - quota_used() < UNITS_PER_TOPIC:
+        if key and self.budget - quota_used() < UNITS_PER_TOPIC:
             r = QMessageBox.question(self, "Gap Finder", "Today's YouTube quota is used up (it resets at 09:00, "
                                                          "Italian time).\n\nScan anyway? New topics only get "
                                                          "Wikipedia numbers.")
             if r != QMessageBox.Yes:
                 return
         self.log_lines, self.quota_hit, self.progress = [], False, 0.0
+        self.t0, self.eta, self.seeds_done, self.n_seeds, self.step = time.monotonic(), None, 0, 0, 0
+        used = quota_used()
+        self.expected = min(self.max_searches, max(0, self.budget - used) // UNITS_PER_TOPIC) if key else 0
+        self.mini_log.clear()
+        self.mini_log.show()
+        self.eta_lbl.setText("Elapsed 0:00")
+        self.eta_lbl.show()
+        self.tick.start(1000)
         self.scan_btn.setEnabled(False)
         self.scan_btn.setText("Scanning…")
         self.list_btn.setEnabled(False)
         self.prog.setValue(0)
         self.prog.show()
-        self.status.setText("Starting…")
+        self.status.setText("Starting…  You can leave this window open; it is working even when the bar "
+                            "pauses.")
         args = Namespace(cmd="scan", no_youtube=not key, out=str(HOME / "results.csv"), tags="")
         self.thread = QThread(self)
         self.worker = ScanWorker(args, key)
@@ -699,34 +722,74 @@ class Main(QMainWindow):
         self.worker.finished.connect(self.on_done)
         self.thread.start()
 
+    STEP_TEXT = {1: "Step 1 of 4 · Collecting topics from Wikipedia", 2: "Step 2 of 4 · Checking topics",
+                 3: "Step 3 of 4 · Measuring interest on Wikipedia", 4: "Step 4 of 4 · Counting YouTube videos"}
+
     def on_line(self, s):
         self.log_lines.append(s)
         if hasattr(self, "log_view"):
             self.log_view.appendPlainText(s)
+        self.mini_log.appendPlainText(s)
         t = s.strip()
-        m = re.match(r"(\d)/4 ", t)
-        if m:
-            step = int(m.group(1))
-            self.progress = {1: 0.02, 2: 0.10, 3: 0.20, 4: 0.50}[step]
-            self.status.setText({1: "Collecting topics from Wikipedia…", 2: "Checking topics…",
-                                 3: "Measuring interest on Wikipedia…",
-                                 4: "Counting existing YouTube videos…"}[step])
+        detail = None
+        if m := re.match(r"(\d)/4 ", t):
+            self.step = int(m.group(1))
+            self.progress = max(self.progress, {1: 0.0, 2: 0.10, 3: 0.25, 4: 0.60}[self.step])
             if "skipped" in t:
-                self.progress = 0.95
-        elif re.match(r"\d+/\d+$", t):
-            a, b = map(int, t.split("/"))
-            self.progress = 0.20 + 0.30 * a / max(1, b)
+                self.progress = 0.97
+        elif m := re.match(r"(\d+) sources$", t):
+            self.n_seeds = int(m.group(1))
+        elif re.match(r"(! )?[a-z]{2,3}: .* -> \d+ pages", t):
+            self.seeds_done += 1
+            if self.n_seeds:
+                self.progress = 0.10 * self.seeds_done / self.n_seeds
+                detail = f"{self.seeds_done} / {self.n_seeds} sources"
+        elif m := re.match(r"resolving (\d+)/(\d+)", t):
+            a, b = int(m.group(1)), int(m.group(2))
+            self.progress = 0.10 + 0.12 * a / max(1, b)
+            detail = f"{a:,} / {b:,} pages"
+        elif m := re.match(r"english versions (\d+)/(\d+)", t):
+            self.progress = 0.22 + 0.03 * int(m.group(1)) / max(1, int(m.group(2)))
+            detail = "English versions"
+        elif m := re.match(r"(\d+)/(\d+)$", t):
+            a, b = int(m.group(1)), int(m.group(2))
+            self.progress = 0.25 + 0.30 * a / max(1, b)
+            detail = f"{a:,} / {b:,} topics"
+        elif m := re.match(r"checking categories (\d+)/(\d+)", t):
+            a, b = int(m.group(1)), int(m.group(2))
+            self.progress = 0.55 + 0.05 * a / max(1, b)
+            detail = "leaving out sports, music, elections…"
         elif m := re.match(r"(\d+) new searches", t):
-            self.progress = 0.50 + 0.48 * min(1, int(m.group(1)) / max(1, self.max_searches))
+            n = int(m.group(1))
+            if self.expected:
+                self.progress = 0.60 + 0.38 * min(1, n / self.expected)
+            detail = f"{n} topics checked"
+        if self.step:
+            self.status.setText(self.STEP_TEXT[self.step] + (f" · {detail}" if detail else "…"))
         if q := re.search(r"quota (?:used )?today:? (\d+)", t):
             self.show_quota(int(q.group(1)))
         if "quota exhausted" in t or "daily_unit_budget reached" in t:
             self.quota_hit = True
-            self.show_quota(DAILY_QUOTA)
+            self.show_quota(self.budget)
             self.status.setText("Today's YouTube quota ran out. Finishing with saved results…")
         self.prog.setValue(int(self.progress * 1000))
 
+    def on_tick(self):
+        el = time.monotonic() - self.t0
+        text = f"Elapsed {int(el // 60)}:{int(el % 60):02d}"
+        p = self.progress
+        if p >= 0.03 and el > 15:
+            rem = el * (1 - p) / p
+            self.eta = rem if self.eta is None else 0.8 * self.eta + 0.2 * rem
+            mins = round(self.eta / 60)
+            text += " · " + ("less than a minute left" if self.eta < 60 else f"about {mins} min left")
+        else:
+            text += " · estimating time left…"
+        self.eta_lbl.setText(text)
+
     def on_done(self, ok):
+        self.tick.stop()
+        self.eta_lbl.hide()
         self.thread.quit()
         self.thread.wait()
         self.thread = None
@@ -736,10 +799,11 @@ class Main(QMainWindow):
         self.refresh_scan()
         if ok:
             self.status.setText("")
+            self.mini_log.hide()
             self.go("topics")
             self.notice.setVisible(self.quota_hit)
         else:
-            self.status.setText("The scan stopped with an error. See Settings → Scan log.")
+            self.status.setText("The scan stopped with an error (details below).")
 
     # ---------------- what to look for
 

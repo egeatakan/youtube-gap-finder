@@ -643,7 +643,9 @@ def user_agent(general: dict) -> str:
 
 def collect_seeds(http: Http, cfg: dict) -> list[tuple[str, str, str, bool]]:
     out = []
-    for seed in cfg.get("seeds", []):
+    seeds = cfg.get("seeds", [])
+    log(f"  {len(seeds)} sources")
+    for seed in seeds:
         wiki, kind, tag = seed.get("wiki", "en"), seed["type"], seed.get("tag", "")
         if kind == "category":
             titles = category_members(http, wiki, seed["title"], int(seed.get("depth", 1)))
@@ -686,9 +688,15 @@ def cmd_scan(args, cfg: dict, http: Http, cache: Cache) -> None:
     for wiki, title, tag, manual in raw:
         by_wiki.setdefault(wiki, []).append((title, tag, manual))
     cands: dict[str, dict] = {}
+    total = sum(len(set(t for t, _, _ in items)) for items in by_wiki.values())
+    done = 0
     for wiki, items in by_wiki.items():
         uniq = list(dict.fromkeys(t for t, _, _ in items))
-        info = page_info(http, wiki, uniq)
+        info: dict = {}
+        for part in chunks(uniq, 250):
+            info.update(page_info(http, wiki, part))
+            done += len(part)
+            log(f"  resolving {done}/{total}")
         for title, tag, manual in items:
             rec = info.get(title)
             if not rec or rec.get("missing") or rec.get("disambig"):
@@ -704,7 +712,11 @@ def cmd_scan(args, cfg: dict, http: Http, cache: Cache) -> None:
             c["tags"].add(tag)
             c["manual"] = c["manual"] or manual
     en_titles = [c["en_title"] for c in cands.values() if c["en_title"]]
-    en_info = page_info(http, "en", list(dict.fromkeys(en_titles))) if en_titles else {}
+    en_info: dict = {}
+    en_uniq = list(dict.fromkeys(en_titles))
+    for i, part in enumerate(chunks(en_uniq, 250)):
+        en_info.update(page_info(http, "en", part))
+        log(f"  english versions {min((i + 1) * 250, len(en_uniq))}/{len(en_uniq)}")
     for c in cands.values():
         c["en_bytes"] = en_info.get(c["en_title"], {}).get("length", 0) if c["en_title"] else 0
     log(f"  {len(cands)} unique topics")
@@ -731,7 +743,7 @@ def cmd_scan(args, cfg: dict, http: Http, cache: Cache) -> None:
     with ThreadPoolExecutor(max_workers=3) as ex:
         for _ in ex.map(fill_demand, cands.values()):
             done += 1
-            if done % 100 == 0:
+            if done % 50 == 0 or done == len(cands):
                 log(f"  {done}/{len(cands)}")
     if failed:
         log(f"  ! {len(failed)} topics failed (skipped, will retry next run): " + ", ".join(failed[:5])
@@ -748,9 +760,13 @@ def cmd_scan(args, cfg: dict, http: Http, cache: Cache) -> None:
         for c in pool:
             if not c["manual"]:
                 by_src.setdefault(c["source_wiki"], []).append(c)
-        dropped = 0
+        dropped, checked, n_items = 0, 0, sum(len(v) for v in by_src.values())
         for wiki, items in by_src.items():
-            cats = page_categories(http, wiki, [c["source_title"] for c in items])
+            cats: dict = {}
+            for part in chunks([c["source_title"] for c in items], 200):
+                cats.update(page_categories(http, wiki, part))
+                checked += len(part)
+                log(f"  checking categories {checked}/{n_items}")
             for c in items:
                 names = [norm(x) for x in cats.get(c["source_title"], [])]
                 if any(rx.search(n) for rx in cat_rx for n in names):
