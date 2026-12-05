@@ -8,7 +8,43 @@
 - **Arz:** YouTube'daki ilgili İngilizce uzun videolar (8 dk+) ve izlenmeleri
 - **Bonus:** İngilizce Wikipedia'da makalesi olmayan ya da çok kısa olan konular. Bunlar Türkçe/İtalyanca kaynakta kalmış, global izleyiciye anlatılmamış hikâyeler.
 
-## Kurulum
+## İndir ve çalıştır
+
+Kullanmak için programlama bilmene gerek yok.
+
+### Windows: hazır uygulama
+
+1. **[Releases](../../releases/latest)** sayfasını aç ve **`GapFinder.exe`**'yi indir.
+2. Kendi klasörüne koy (örneğin `Belgeler\GapFinder`). Ayarlarını ve sonuçlarını yanına kaydeder.
+3. Çift tıkla. Uygulama ücretli bir sertifikayla imzalı olmadığı için Windows mavi bir **"Windows bilgisayarınızı
+   korudu"** penceresi gösterebilir. **Ek bilgi → Yine de çalıştır** de.
+   - Windows bunun yerine **"Akıllı Uygulama Denetimi engelledi"** diyorsa "yine de çalıştır" seçeneği yoktur.
+     Aşağıdaki Python yolunu kullan.
+
+### Her bilgisayarda: Python ile (Windows, macOS, Linux)
+
+1. [python.org](https://www.python.org/downloads/) adresinden **Python 3.11 veya üstünü** kur.
+   Windows'ta kurulumda **"Add python.exe to PATH"** kutusunu işaretle.
+2. Bu sayfada **Code → Download ZIP**'e tıkla ve zip'i bir klasöre çıkar.
+3. O klasörde bir terminal aç (Windows: klasörün içinde sağ tık → *Terminalde aç*) ve şunu çalıştır:
+   ```
+   pip install -r requirements.txt -r requirements-app.txt
+   ```
+4. Uygulamayı başlat: Windows'ta **`start.bat`**'a çift tıkla; macOS veya Linux'ta `python3 gap_finder_gui.py`.
+
+### Uygulamada ilk adımlar
+
+1. **Settings → YouTube API key.** Ücretsiz anahtar almak için: [Google Cloud Console](https://console.cloud.google.com)
+   → proje oluştur → *APIs & Services → Library* → **YouTube Data API v3**'ü etkinleştir → *Credentials → Create
+   credentials → API key*. Anahtarı yapıştır ve **Save**'e bas.
+2. **What to look for:** konuları YouTube etiketi gibi yaz (her birinden sonra Enter), hazır konulardan seç,
+   taranacak dilleri işaretle. **Save**'e bas.
+3. **Scan → Start scan.** Birkaç dakika sürer; bitince liste kendiliğinden açılır.
+
+YouTube her anahtara günde yaklaşık **10.000 birim** veriyor (kabaca 90 konu). Kota İtalya saatiyle 09:00'da
+sıfırlanır; sonuçlar önbellekte tutulduğu için ertesi günkü tarama kaldığı yerden devam eder.
+
+## Komut satırı için kurulum
 
 Python 3.11 veya üstü gerekir.
 

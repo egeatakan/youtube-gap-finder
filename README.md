@@ -19,6 +19,41 @@ Picking a topic is the hardest part of starting a documentary channel. Most "unt
 score = log10(demand) + bonuses − 0.5 × log10(views of competing long videos)
 ```
 
+## Download & run
+
+You don't need to know any programming to use it.
+
+### Windows: the ready-made app
+
+1. Open **[Releases](../../releases/latest)** and download **`GapFinder.exe`**.
+2. Put it in its own folder (for example `Documents\GapFinder`). It saves its settings and results next to itself.
+3. Double-click it. Windows may show a blue **"Windows protected your PC"** box, because the app isn't signed by a
+   paid certificate. Click **More info → Run anyway**.
+   - If Windows says **"Smart App Control blocked"** instead, there is no "run anyway" button. Use the Python way below.
+
+### Any computer: with Python (Windows, macOS, Linux)
+
+1. Install **Python 3.11 or newer** from [python.org](https://www.python.org/downloads/).
+   On Windows, tick **"Add python.exe to PATH"** during setup.
+2. On this page click **Code → Download ZIP** and unzip it.
+3. Open a terminal in that folder (Windows: right-click inside the folder → *Open in Terminal*) and run:
+   ```
+   pip install -r requirements.txt -r requirements-app.txt
+   ```
+4. Start the app: on Windows double-click **`start.bat`**; on macOS or Linux run `python3 gap_finder_gui.py`.
+
+### First time in the app
+
+1. **Settings → YouTube API key.** Get a free key: [Google Cloud Console](https://console.cloud.google.com) →
+   create a project → *APIs & Services → Library* → enable **YouTube Data API v3** → *Credentials → Create
+   credentials → API key*. Paste it and press **Save**.
+2. **What to look for:** type topics like YouTube tags (press Enter after each), pick ready-made ones, and pick
+   the languages to search. Press **Save**.
+3. **Scan → Start scan.** It takes a few minutes; the list opens by itself when it's done.
+
+YouTube gives each key about **10,000 units a day** (roughly 90 topics). The quota resets at midnight Pacific
+time; results are cached, so the next day's scan continues where the last one stopped.
+
 ## How it works
 
 ```
@@ -43,7 +78,7 @@ results.csv + top 25 in terminal
 
 Everything is cached in SQLite, and YouTube quota use is tracked per Pacific-time day. You can re-run it daily: each run continues where the last one stopped and never pays twice for the same topic.
 
-## Quick start
+## Command line quick start
 
 Requires Python 3.11+.
 
