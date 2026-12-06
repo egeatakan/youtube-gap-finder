@@ -439,7 +439,7 @@ class ScanWorker(QObject):
 
 # ------------------------------------------------------------------ results model
 
-HEAD = ["", "Score", "Topic", "Views / year", "Rivals"]
+HEAD = ["", "Score", "Topic", "Views / year", "EN rivals"]
 
 
 class TopicModel(QAbstractTableModel):
@@ -757,8 +757,12 @@ class Main(QMainWindow):
             detail = f"{a:,} / {b:,} topics"
         elif m := re.match(r"checking categories (\d+)/(\d+)", t):
             a, b = int(m.group(1)), int(m.group(2))
-            self.progress = 0.55 + 0.05 * a / max(1, b)
+            self.progress = 0.55 + 0.03 * a / max(1, b)
             detail = "leaving out sports, music, elections…"
+        elif m := re.match(r"checking what each topic is (\d+)/(\d+)", t):
+            a, b = int(m.group(1)), int(m.group(2))
+            self.progress = 0.58 + 0.02 * a / max(1, b)
+            detail = "leaving out clubs, politicians and general concepts…"
         elif m := re.match(r"(\d+) new searches", t):
             n = int(m.group(1))
             if self.expected:
@@ -1054,9 +1058,14 @@ class Main(QMainWindow):
                       ("Their views", f"{int(num(r.get('yt_long_views_sum')) or 0):,}")]
             if r.get("yt_newest_long_year"):
                 facts.append(("Newest", r["yt_newest_long_year"].split(".")[0]))
+            other = int(num(r.get("yt_other_long")) or 0)
+            if other:
+                langs = (r.get("yt_other_langs") or "").upper().replace(",", ", ")
+                facts.append(("Other languages", f"{other} videos · {int(num(r.get('yt_other_views_sum')) or 0):,} views"
+                                                 + (f" ({langs})" if langs else "")))
         for i, (k, v) in enumerate(facts):
             self.d_facts.addWidget(label(k, "muted"), i, 0)
-            self.d_facts.addWidget(label(v), i, 1, alignment=Qt.AlignRight)
+            self.d_facts.addWidget(label(v, None, True), i, 1, alignment=Qt.AlignRight)
         comp = r.get("yt_top_title", "")
         self.d_comp.setText(f"Strongest competitor: “{comp}”" if comp else "No competing video found.")
         self.b_vid.setEnabled(bool(r.get("yt_top_url")))

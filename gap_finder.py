@@ -328,7 +328,7 @@ def page_info(http: Http, wiki: str, titles: list[str]) -> dict[str, dict]:
     """input title -> {title, missing, length, disambig, en_title}"""
     result: dict[str, dict] = {}
     for chunk in chunks(titles, 50):
-        params = {"prop": "info|pageprops", "ppprop": "disambiguation",
+        params = {"prop": "info|pageprops", "ppprop": "disambiguation|wikibase_item",
                   "titles": "|".join(chunk), "redirects": "1"}
         if wiki != "en":
             params["prop"] += "|langlinks"
@@ -346,6 +346,8 @@ def page_info(http: Http, wiki: str, titles: list[str]) -> dict[str, dict]:
                 if "length" in p:
                     rec["length"] = p["length"]
                 rec["disambig"] = "disambiguation" in p.get("pageprops", {}) or rec.get("disambig", False)
+                if p.get("pageprops", {}).get("wikibase_item"):
+                    rec["qid"] = p["pageprops"]["wikibase_item"]
                 for ll in p.get("langlinks", []):
                     if ll.get("lang") == "en":
                         rec["en_title"] = ll.get("title")
@@ -392,6 +394,30 @@ def pageviews(http: Http, wiki: str, title: str, start: str, end: str) -> int:
 
 # --------------------------------------------------------------------------- youtube
 
+LANG_STOPWORDS = {
+    "de": {"der", "die", "das", "und", "ist", "nicht", "mit", "ein", "eine", "wie", "für", "auf", "dem", "den", "zu"},
+    "fr": {"le", "la", "les", "des", "est", "une", "et", "du", "dans", "qui", "pour", "sur", "au", "pas", "ce"},
+    "it": {"il", "lo", "gli", "della", "che", "di", "un", "una", "è", "per", "del", "dei", "nel", "come", "non"},
+    "es": {"el", "los", "las", "del", "que", "y", "una", "por", "con", "para", "es", "cómo", "su", "lo", "al"},
+    "tr": {"ve", "bir", "bu", "için", "ile", "nasıl", "neden", "olan", "da", "de", "mi", "en", "çok", "gibi"},
+    "en": {"the", "and", "of", "how", "why", "is", "was", "to", "in", "a", "that", "who", "what", "with", "for"},
+}
+
+
+def video_language(snippet: dict) -> str:
+    """Two-letter language of a video: YouTube's own field if set, else a guess from the title."""
+    for f in ("defaultAudioLanguage", "defaultLanguage"):
+        if snippet.get(f):
+            return snippet[f].lower()[:2]
+    words = re.findall(r"[^\W\d_]+", (snippet.get("title", "") + " " + snippet.get("description", "")[:200]).lower())
+    best, hits = "en", 0
+    for lang, sw in LANG_STOPWORDS.items():
+        n = sum(w in sw for w in words)
+        if n > hits:
+            best, hits = lang, n
+    return best if hits >= 2 else "en"
+
+
 def youtube_supply(http: Http, cache: Cache, cfg: dict, query: str, api_key: str) -> tuple[dict, bool]:
     """Returns (supply metrics, spent_new_quota)."""
     yt = cfg["youtube"]
@@ -416,7 +442,7 @@ def youtube_supply(http: Http, cache: Cache, cfg: dict, query: str, api_key: str
 
     on_topic = topic_matcher(query, yt.get("min_relevance", 0.6))
     long_min = yt.get("long_video_min_minutes", 8) * 60
-    relevant, long_rel = [], []
+    relevant, long_rel, long_other = [], [], []
     for v in videos:
         sn = v.get("snippet", {})
         text = sn.get("title", "") + " " + sn.get("description", "")[:500]
@@ -428,10 +454,12 @@ def youtube_supply(http: Http, cache: Cache, cfg: dict, query: str, api_key: str
             "views": int(v.get("statistics", {}).get("viewCount", 0) or 0),
             "seconds": iso_duration_seconds(v.get("contentDetails", {}).get("duration", "")),
             "year": int((sn.get("publishedAt") or "0")[:4] or 0),
+            "lang": video_language(sn),
         }
         relevant.append(item)
         if item["seconds"] >= long_min:
-            long_rel.append(item)
+            # an English channel only competes with English videos; the rest prove there is interest
+            (long_rel if item["lang"] == "en" else long_other).append(item)
 
     top = max(long_rel, key=lambda x: x["views"], default=None)
     metrics = {
@@ -442,8 +470,68 @@ def youtube_supply(http: Http, cache: Cache, cfg: dict, query: str, api_key: str
         "yt_top_title": top["title"] if top else "",
         "yt_top_url": f"https://youtu.be/{top['id']}" if top else "",
         "yt_newest_long_year": max((x["year"] for x in long_rel), default=0) or "",
+        "yt_other_long": len(long_other),
+        "yt_other_views_sum": sum(x["views"] for x in long_other),
+        "yt_other_langs": ",".join(sorted({x["lang"] for x in long_other})),
     }
     return metrics, not cached
+
+
+# --------------------------------------------------------------------------- wikidata filter
+WIKIDATA = "https://www.wikidata.org/w/api.php"
+DATED = ("P571", "P576", "P580", "P582", "P585", "P577", "P793", "P1619", "P569")  # inception, dissolved, start...
+
+
+def _ids(claims: dict, prop: str) -> set[str]:
+    out = set()
+    for c in claims.get(prop, []):
+        v = c.get("mainsnak", {}).get("datavalue", {}).get("value")
+        if isinstance(v, dict) and v.get("id"):
+            out.add(v["id"])
+    return out
+
+
+def classify_entity(claims: dict, rules: dict) -> str | None:
+    """Why a topic is not a story for this channel, or None to keep it."""
+    kinds = _ids(claims, "P31")
+    if kinds & set(rules.get("drop_instance_of", [])):
+        return "club, party or similar"
+    if "Q5" in kinds:
+        if rules.get("drop_living_politicians", True) and "Q82955" in _ids(claims, "P106") \
+                and "P570" not in claims:
+            return "living politician"
+        return None
+    if rules.get("drop_undated", True) and kinds and not any(p in claims for p in DATED):
+        return "general concept"
+    return None
+
+
+def wikidata_filter(http: Http, pool: list[dict], rules: dict) -> list[dict]:
+    """Drop football clubs, parties, living politicians and timeless concepts (never hand-picked topics)."""
+    todo = [c for c in pool if c.get("qid") and not c["manual"]]
+    todo_ids = {id(c) for c in todo}
+    claims: dict[str, dict] = {}
+    for i, part in enumerate(chunks([c["qid"] for c in todo], 50)):
+        try:
+            data, _ = http.get_json(WIKIDATA, {"action": "wbgetentities", "ids": "|".join(part),
+                                               "props": "claims", "format": "json"})
+        except RuntimeError as e:
+            log(f"  ! Wikidata unavailable ({e.args[0][:60]}) - skipping this filter")
+            return pool
+        for qid, ent in (data or {}).get("entities", {}).items():
+            claims[qid] = ent.get("claims", {})
+        log(f"  checking what each topic is {min((i + 1) * 50, len(todo))}/{len(todo)}")
+    reasons: dict[str, int] = {}
+    keep = []
+    for c in pool:
+        why = classify_entity(claims[c["qid"]], rules) if id(c) in todo_ids and c["qid"] in claims else None
+        if why:
+            reasons[why] = reasons.get(why, 0) + 1
+        else:
+            keep.append(c)
+    if reasons:
+        log("  dropped by Wikidata: " + ", ".join(f"{n} {why}" for why, n in sorted(reasons.items())))
+    return keep
 
 
 # --------------------------------------------------------------------------- scoring
@@ -462,6 +550,8 @@ def final_score(c: dict, sc: dict, stale_years: int) -> float:
     newest = c.get("yt_newest_long_year") or 0
     if not newest or newest <= dt.date.today().year - stale_years:
         s += sc.get("bonus_stale", 0.5)
+    if c.get("yt_other_views_sum", 0) >= sc.get("proven_abroad_views", 20000):
+        s += sc.get("bonus_proven_abroad", 0.25)  # people watch it in other languages, nobody made it in English
     return round(s, 3)
 
 
@@ -707,7 +797,7 @@ def cmd_scan(args, cfg: dict, http: Http, cache: Cache) -> None:
             c = cands.get(key)
             if c is None:
                 c = cands[key] = {"source_wiki": wiki, "source_title": rec["title"],
-                                  "en_title": rec.get("en_title"), "tags": set(),
+                                  "en_title": rec.get("en_title"), "tags": set(), "qid": rec.get("qid"),
                                   "src_bytes": rec.get("length", 0), "manual": False}
             c["tags"].add(tag)
             c["manual"] = c["manual"] or manual
@@ -775,6 +865,9 @@ def cmd_scan(args, cfg: dict, http: Http, cache: Cache) -> None:
         pool = [c for c in pool if not c.get("excluded")]
         if dropped:
             log(f"  {dropped} off-topic pages dropped by category (sports, music, elections, ...)")
+    wd = cfg.get("filters", {})
+    if wd.get("wikidata", True):
+        pool = wikidata_filter(http, pool, wd)
     for c in pool:
         c["pre_score"] = pre_score(c, sc)
     pool.sort(key=lambda c: c["pre_score"], reverse=True)
@@ -830,7 +923,8 @@ def cmd_scan(args, cfg: dict, http: Http, cache: Cache) -> None:
 
 COLUMNS = ["score", "pre_score", "tags", "source_wiki", "source_title", "en_title", "demand",
            "pv_source", "pv_en", "en_kb", "yt_checked", "yt_relevant", "yt_long", "yt_long_views_sum",
-           "yt_top_views", "yt_top_title", "yt_top_url", "yt_newest_long_year", "wiki_url"]
+           "yt_top_views", "yt_top_title", "yt_top_url", "yt_newest_long_year", "yt_other_long",
+           "yt_other_views_sum", "yt_other_langs", "wiki_url"]
 
 
 def write_csv(path: Path, rows: list[dict], cfg: dict) -> None:
@@ -845,7 +939,8 @@ def write_csv(path: Path, rows: list[dict], cfg: dict) -> None:
                 c["source_wiki"], c["source_title"], c["en_title"] or "", c["demand"], c["pv_source"],
                 c["pv_en"], round(c["en_bytes"] / 1024, 1), c["yt_checked"], c.get("yt_relevant", ""),
                 c.get("yt_long", ""), c.get("yt_long_views_sum", ""), c.get("yt_top_views", ""),
-                c.get("yt_top_title", ""), c.get("yt_top_url", ""), c.get("yt_newest_long_year", ""), url,
+                c.get("yt_top_title", ""), c.get("yt_top_url", ""), c.get("yt_newest_long_year", ""),
+                c.get("yt_other_long", ""), c.get("yt_other_views_sum", ""), c.get("yt_other_langs", ""), url,
             ])
 
 

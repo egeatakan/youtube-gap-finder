@@ -227,3 +227,49 @@ def test_tags_become_the_right_seeds():
     assert {"type": "topics", "wiki": "it", "titles": ["Felice Riva"], "tag": "mine"} in seeds
     assert any(s["type"] == "category" and s["title"] == "Categoria:Truffe" and s["wiki"] == "it" for s in seeds)
     assert sum(1 for s in seeds if s.get("query") == "Parmalat") == 2
+
+
+def test_video_language():
+    assert gf.video_language({"defaultAudioLanguage": "de-DE", "title": "The story"}) == "de"
+    assert gf.video_language({"title": "Wie dieser Mann mit fake Bohrern Milliarden macht und die Bank"}) == "de"
+    assert gf.video_language({"title": "Le plus grand casse fiscal de la France : la fraude"}) == "fr"
+    assert gf.video_language({"title": "How a fake drill company fooled the banks"}) == "en"
+    assert gf.video_language({"title": "FlowTex"}) == "en"   # too little to tell: counted as competition
+
+
+def _claim(prop, *vals):
+    return {prop: [{"mainsnak": {"datavalue": {"value": {"id": v}}}} for v in vals]}
+
+
+def test_classify_entity():
+    rules = {"drop_instance_of": ["Q476028"], "drop_living_politicians": True, "drop_undated": True}
+    club = _claim("P31", "Q476028")
+    politician = {**_claim("P31", "Q5"), **_claim("P106", "Q82955")}
+    dead_politician = {**politician, "P570": [{}]}
+    businessman = {**_claim("P31", "Q5"), **_claim("P106", "Q43845")}
+    concept = _claim("P31", "Q1269299")
+    scandal = {**_claim("P31", "Q1920219"), "P585": [{}]}
+    assert gf.classify_entity(club, rules) == "club, party or similar"
+    assert gf.classify_entity(politician, rules) == "living politician"
+    assert gf.classify_entity(dead_politician, rules) is None
+    assert gf.classify_entity(businessman, rules) is None
+    assert gf.classify_entity(concept, rules) == "general concept"
+    assert gf.classify_entity(scandal, rules) is None
+
+
+def test_wikidata_filter_keeps_manual_topics():
+    class H:
+        def get_json(self, url, params, ttl=None):
+            return {"entities": {"Q1": {"claims": _claim("P31", "Q476028")},
+                                 "Q2": {"claims": {**_claim("P31", "Q4830453"), "P571": [{}]}}}}, False
+    pool = [{"qid": "Q1", "manual": False, "t": "club"}, {"qid": "Q2", "manual": False, "t": "company"},
+            {"qid": "Q1", "manual": True, "t": "my club"}, {"qid": None, "manual": False, "t": "no id"}]
+    kept = [c["t"] for c in gf.wikidata_filter(H(), pool, {"drop_instance_of": ["Q476028"]})]
+    assert kept == ["company", "my club", "no id"]
+
+
+def test_foreign_videos_prove_interest_instead_of_competing():
+    sc = {"supply_weight": 0.5, "bonus_stale": 0.5, "bonus_proven_abroad": 0.25, "proven_abroad_views": 20000}
+    base = {"pre_score": 5.0, "yt_long_views_sum": 0, "yt_newest_long_year": ""}
+    assert gf.final_score({**base, "yt_other_views_sum": 150000}, sc, 5) == 5.75
+    assert gf.final_score({**base, "yt_other_views_sum": 0}, sc, 5) == 5.5

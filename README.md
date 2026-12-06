@@ -54,6 +54,17 @@ You don't need to know any programming to use it.
 YouTube gives each key about **10,000 units a day** (roughly 90 topics). The quota resets at midnight Pacific
 time; results are cached, so the next day's scan continues where the last one stopped.
 
+## What counts as competition
+
+Only **English** long videos (8+ min) count against a topic, because the channel this was built for is in
+English. Long videos in other languages are listed separately: if they have 20,000+ views together, the topic
+gets a small bonus, since the interest is proven but nobody has made it in English yet. A video's language
+comes from YouTube's own field, or is guessed from its title.
+
+Before YouTube is checked, Wikidata is asked what each page is about. Football and sports clubs, political
+parties, living politicians and timeless concepts ("Chapter 11", "private company") are left out; hand-picked
+topics never are. Turn this off or change it under `[filters]` in `config.toml`.
+
 ## How it works
 
 ```

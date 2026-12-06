@@ -44,6 +44,12 @@ Kullanmak için programlama bilmene gerek yok.
 YouTube her anahtara günde yaklaşık **10.000 birim** veriyor (kabaca 90 konu). Kota İtalya saatiyle 09:00'da
 sıfırlanır; sonuçlar önbellekte tutulduğu için ertesi günkü tarama kaldığı yerden devam eder.
 
+## Neler rakip sayılıyor
+
+Bir konuya karşı sadece **İngilizce** uzun videolar (8+ dk) rakip sayılır, çünkü bu araç İngilizce bir kanal için yapıldı. Diğer dillerdeki uzun videolar ayrıca gösterilir: toplam 20.000'den fazla izlenmeleri varsa konu küçük bir bonus alır, çünkü ilgi kanıtlanmıştır ama İngilizcesini henüz kimse yapmamıştır. Videonun dili YouTube'un kendi bilgisinden alınır, yoksa başlığından tahmin edilir.
+
+YouTube'a bakılmadan önce her sayfanın ne olduğu Wikidata'ya sorulur. Futbol ve spor kulüpleri, siyasi partiler, görevdeki (hayattaki) politikacılar ve zamansız kavramlar ("Chapter 11", "özel şirket") elenir; elle eklenen konular asla elenmez. Bunu `config.toml`'daki `[filters]` bölümünden kapatabilir ya da değiştirebilirsin.
+
 ## Komut satırı için kurulum
 
 Python 3.11 veya üstü gerekir.

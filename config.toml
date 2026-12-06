@@ -25,7 +25,7 @@ exclude_category_patterns = [
 
 [youtube]
 # api_key = ""               # prefer the YOUTUBE_API_KEY environment variable
-daily_unit_budget = 9000     # default daily quota is 10,000; one topic costs ~101 -> ~88 topics/day
+daily_unit_budget = 9800     # YouTube gives 10,000 a day; one topic costs ~101 -> ~97 topics/day
 max_searches_per_run = 80
 results_per_search = 25
 long_video_min_minutes = 8   # 8+ min = long-form, eligible for mid-roll ads
@@ -39,6 +39,15 @@ bonus_no_english_article = 0.75     # no English Wikipedia article at all
 bonus_short_english_article = 0.25  # English article exists but is very short
 short_english_article_bytes = 8000
 bonus_stale = 0.5
+bonus_proven_abroad = 0.25          # long videos in other languages got this many views...
+proven_abroad_views = 20000         # ...so the interest is proven, but nobody made it in English yet
+
+[filters]
+# Wikidata says what each page is about. Drop the ones that are not stories for a documentary.
+wikidata = true
+drop_instance_of = ["Q476028", "Q847017", "Q7278"]  # football club, sports club, political party
+drop_living_politicians = true      # current politics: legally and editorially risky
+drop_undated = true                 # timeless concepts (e.g. "Chapter 11", "private company")
 
 # ---------------------------------------------------------------- seeds
 # type: category | list_page | search | topics
