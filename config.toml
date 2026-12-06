@@ -10,6 +10,8 @@ max_pageviews = 1000000      # above this: huge generic topics like "Apple Inc."
 csv_delimiter = ";"          # ";" opens correctly in European Excel; Google Sheets reads both
 exclude_title_patterns = [
   "^List of", "^Lists of", "^Liste", "^Lista", "^Elenco", "^Timeline", "^\\d{4}$",
+  # sexual abuse cases: too sensitive for this channel and usually not monetisable
+  "(?i)tecavüz|istismar|sexual abuse|child abuse|stupro|pedofil|abus sexuel|pédophil|missbrauch|abuso sexual",
 ]
 # Keyword seeds ("scandalo", "iflas") also pull in football clubs, singers, elections and
 # living people. A page is dropped if any of its categories matches one of these
@@ -39,8 +41,8 @@ bonus_no_english_article = 0.75     # no English Wikipedia article at all
 bonus_short_english_article = 0.25  # English article exists but is very short
 short_english_article_bytes = 8000
 bonus_stale = 0.5
-bonus_proven_abroad = 0.25          # long videos in other languages got this many views...
-proven_abroad_views = 20000         # ...so the interest is proven, but nobody made it in English yet
+foreign_views_weight = 0.3          # long videos in other languages count a little: YouTube auto-dubs some
+                                    # of them into English, and big foreign coverage usually means some English too
 
 [filters]
 # Wikidata says what each page is about. Drop the ones that are not stories for a documentary.

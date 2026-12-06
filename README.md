@@ -57,8 +57,9 @@ time; results are cached, so the next day's scan continues where the last one st
 ## What counts as competition
 
 Only **English** long videos (8+ min) count against a topic, because the channel this was built for is in
-English. Long videos in other languages are listed separately: if they have 20,000+ views together, the topic
-gets a small bonus, since the interest is proven but nobody has made it in English yet. A video's language
+English. Long videos in other languages count only 30% (`foreign_views_weight`): YouTube auto-dubs some of
+them into English, and big coverage abroad usually means some in English too, but a topic covered only in
+Italian is still a much better gap than one covered in English. A video's language
 comes from YouTube's own field, or is guessed from its title.
 
 Before YouTube is checked, Wikidata is asked what each page is about. Football and sports clubs, political

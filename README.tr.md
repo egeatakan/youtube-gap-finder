@@ -46,7 +46,7 @@ sıfırlanır; sonuçlar önbellekte tutulduğu için ertesi günkü tarama kald
 
 ## Neler rakip sayılıyor
 
-Bir konuya karşı sadece **İngilizce** uzun videolar (8+ dk) rakip sayılır, çünkü bu araç İngilizce bir kanal için yapıldı. Diğer dillerdeki uzun videolar ayrıca gösterilir: toplam 20.000'den fazla izlenmeleri varsa konu küçük bir bonus alır, çünkü ilgi kanıtlanmıştır ama İngilizcesini henüz kimse yapmamıştır. Videonun dili YouTube'un kendi bilgisinden alınır, yoksa başlığından tahmin edilir.
+Bir konuya karşı sadece **İngilizce** uzun videolar (8+ dk) rakip sayılır, çünkü bu araç İngilizce bir kanal için yapıldı. Diğer dillerdeki uzun videolar sadece %30 ağırlıkla sayılır (`foreign_views_weight`): YouTube bazılarına otomatik İngilizce dublaj ekliyor ve yurt dışında çok anlatılmış bir konunun genelde biraz İngilizcesi de oluyor; ama sadece İtalyanca anlatılmış bir konu, İngilizce anlatılmış olandan çok daha iyi bir boşluktur. Videonun dili YouTube'un kendi bilgisinden alınır, yoksa başlığından tahmin edilir.
 
 YouTube'a bakılmadan önce her sayfanın ne olduğu Wikidata'ya sorulur. Futbol ve spor kulüpleri, siyasi partiler, görevdeki (hayattaki) politikacılar ve zamansız kavramlar ("Chapter 11", "özel şirket") elenir; elle eklenen konular asla elenmez. Bunu `config.toml`'daki `[filters]` bölümünden kapatabilir ya da değiştirebilirsin.
 

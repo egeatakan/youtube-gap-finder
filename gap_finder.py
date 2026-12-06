@@ -546,12 +546,11 @@ def pre_score(c: dict, sc: dict) -> float:
 
 
 def final_score(c: dict, sc: dict, stale_years: int) -> float:
-    s = c["pre_score"] - sc.get("supply_weight", 0.5) * math.log10(1 + c["yt_long_views_sum"])
+    supply = c["yt_long_views_sum"] + sc.get("foreign_views_weight", 0.3) * c.get("yt_other_views_sum", 0)
+    s = c["pre_score"] - sc.get("supply_weight", 0.5) * math.log10(1 + supply)
     newest = c.get("yt_newest_long_year") or 0
     if not newest or newest <= dt.date.today().year - stale_years:
         s += sc.get("bonus_stale", 0.5)
-    if c.get("yt_other_views_sum", 0) >= sc.get("proven_abroad_views", 20000):
-        s += sc.get("bonus_proven_abroad", 0.25)  # people watch it in other languages, nobody made it in English
     return round(s, 3)
 
 

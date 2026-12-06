@@ -268,8 +268,10 @@ def test_wikidata_filter_keeps_manual_topics():
     assert kept == ["company", "my club", "no id"]
 
 
-def test_foreign_videos_prove_interest_instead_of_competing():
-    sc = {"supply_weight": 0.5, "bonus_stale": 0.5, "bonus_proven_abroad": 0.25, "proven_abroad_views": 20000}
-    base = {"pre_score": 5.0, "yt_long_views_sum": 0, "yt_newest_long_year": ""}
-    assert gf.final_score({**base, "yt_other_views_sum": 150000}, sc, 5) == 5.75
-    assert gf.final_score({**base, "yt_other_views_sum": 0}, sc, 5) == 5.5
+def test_foreign_videos_count_less_than_english_ones():
+    sc = {"supply_weight": 0.5, "bonus_stale": 0.5, "foreign_views_weight": 0.3}
+    base = {"pre_score": 5.0, "yt_newest_long_year": ""}
+    en = gf.final_score({**base, "yt_long_views_sum": 100000, "yt_other_views_sum": 0}, sc, 5)
+    foreign = gf.final_score({**base, "yt_long_views_sum": 0, "yt_other_views_sum": 100000}, sc, 5)
+    none = gf.final_score({**base, "yt_long_views_sum": 0, "yt_other_views_sum": 0}, sc, 5)
+    assert en < foreign < none
